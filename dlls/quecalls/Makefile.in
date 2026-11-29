@@ -1,1 +1,13 @@
-a
+MODULE    = quecalls.dll
+IMPORTLIB = quecalls
+
+IMPORTS   = ntdll
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	quecalls.c
+
+SOURCES = \
+	quecalls.c
+
