@@ -11,12 +11,15 @@
 
 #include "os2types.h"
 #include "wineos2_286cpu.h"
+#include "wineos2_386cpu.h"
 
 OS2_LDT_ENTRY* virtual_ldt = NULL;
+OS2_SYSCALL32_ENTRY* virtual_syscall32 = NULL;
 
-/* Define the function pointer type for the callgate registration routine */
 typedef uint16_t (CDECL *PFN_wineos2_register_callgate)(const char* mod_name, uint16_t ordinal, const char* func_name, uint16_t param_bytes, void* thunk_ptr);
 typedef void* (CDECL *PFN_wineos2_get_ldt_ptr)(void);
+typedef void* (CDECL *PFN_wineos2_get_syscall32_ptr)(void);
+typedef uint32_t (CDECL *PFN_wineos2_register_syscall32)(const char* mod_name, uint32_t ordinal, const char* func_name, void* thunk_ptr);
 
 /* =========================================================================
  * 32-BIT NATIVE CORES (LX Subsystem - Routes directly to Win32 Console API)
@@ -180,18 +183,45 @@ uint16_t os2_Vio16QueryFonts(CPU286_Context* ctx) {
 }
 
 
-/*====================================================================
- * SUBSYSTEM INITIALIZATION - AUTONOMOUS BOOTSTRAP PIPELINE
+/* =========================================================================
+ * 32-BIT EMULATED CORES (LX Subsystem Marshalling)
  * ========================================================================= */
 
+uint32_t os2_Vio32WrtTTY(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_VioWrtTTY((PCH)(uintptr_t)args[0], args[1], (HVIO)args[2]);
+}
+
+uint32_t os2_Vio32GetMode(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_VioGetMode((PVIOMODEINFO)(uintptr_t)args[0], (HVIO)args[1]);
+}
+
+uint32_t os2_Vio32QueryFonts(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_VioQueryFonts(
+        (PULONG)(uintptr_t)args[0],
+                             (PVIOFONTCELLSIZE)(uintptr_t)args[1],
+                             args[2],
+                             (PULONG)(uintptr_t)args[3],
+                             (PSZ)(uintptr_t)args[4],
+                             args[5],
+                             (HVPS)args[6]
+    );
+}
+
+/* =========================================================================
+ * SUBSYSTEM INITIALIZATION
+ * ========================================================================= */
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
         HMODULE hCore;
         PFN_wineos2_register_callgate pfnRegister;
         PFN_wineos2_get_ldt_ptr pfnGetLdt;
+        PFN_wineos2_get_syscall32_ptr pfnGetSyscall32;
+        PFN_wineos2_register_syscall32 pfnRegister32;
 
         DisableThreadLibraryCalls(hinstDLL);
-
         hCore = GetModuleHandleA(NULL);
         if (!hCore) return FALSE;
 
@@ -201,17 +231,23 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister = (PFN_wineos2_register_callgate)GetProcAddress(hCore, "wineos2_register_callgate");
         if (!pfnRegister) return FALSE;
 
-        /* Ordinal 19 (Vio16WrtTTY): FarPtr(4) + USHORT(2) + USHORT(2) = 8 bytes */
+        pfnGetSyscall32 = (PFN_wineos2_get_syscall32_ptr)GetProcAddress(hCore, "wineos2_get_syscall32_ptr");
+        if (pfnGetSyscall32) virtual_syscall32 = (OS2_SYSCALL32_ENTRY*)pfnGetSyscall32();
+
+        pfnRegister32 = (PFN_wineos2_register_syscall32)GetProcAddress(hCore, "wineos2_register_syscall32");
+        if (!pfnRegister32) return FALSE;
+
+        /* 16-bit NE Callgates */
         pfnRegister("VIOCALLS", 19, "VIOWRTTTY",     8,  os2_Vio16WrtTTY);
-
-        /* Ordinal 21 (Vio16GetMode): FarPtr(4) + USHORT(2) = 6 bytes */
         pfnRegister("VIOCALLS", 21, "VIOGETMODE",    6,  os2_Vio16GetMode);
-
-        /* Ordinal 64 (Vio16QueryFonts): FarPtr(4)*4 + ULONG(4)*2 + USHORT(2) = 26 bytes */
         pfnRegister("VIOCALLS", 64, "VIOQUERYFONTS", 26, os2_Vio16QueryFonts);
 
+        /* 32-bit LX Syscalls */
+        pfnRegister32("VIOCALLS", 19, "VIOWRTTTY",     os2_Vio32WrtTTY);
+        pfnRegister32("VIOCALLS", 21, "VIOGETMODE",    os2_Vio32GetMode);
+        pfnRegister32("VIOCALLS", 64, "VIOQUERYFONTS", os2_Vio32QueryFonts);
 
-        printf("[Viocalls] Autonomous 16-bit Callgate registration completed via runtime linking.\n");
+        printf("[Viocalls] Autonomous 16/32-bit registration completed via runtime linking.\n");
         fflush(stdout);
     }
     return TRUE;
