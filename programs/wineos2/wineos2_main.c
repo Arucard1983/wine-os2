@@ -20,6 +20,95 @@
 OS2_LDT_ENTRY virtual_ldt[LDT_MAX_ENTRIES];
 OS2_IDT_ENTRY virtual_idt[IDT_MAX_ENTRIES];
 
+/* No topo do wineos2_main.c, junto à virtual_ldt */
+OS2_SYSCALL32_ENTRY virtual_syscall32[SYSCALL32_MAX_ENTRIES];
+
+/* =========================================================================
+ * 32-BIT LX DYNAMIC SYSCALL TABLE MANAGEMENT (Symmetric to 16-bit LDT)
+ * ========================================================================= */
+__declspec(dllexport) void* CDECL wineos2_get_syscall32_ptr(void) {
+    return (void*)virtual_syscall32;
+}
+
+__declspec(dllexport) uint32_t CDECL wineos2_register_syscall32(
+    const char* mod_name, uint32_t ordinal, const char* func_name, void* thunk_ptr)
+{
+    for (uint32_t i = 1; i < SYSCALL32_MAX_ENTRIES; i++) {
+        if (!virtual_syscall32[i].present) {
+            virtual_syscall32[i].present    = true;
+            virtual_syscall32[i].ordinal    = ordinal;
+            virtual_syscall32[i].wine_thunk = (PFN_OS2_THUNK32)(uintptr_t)thunk_ptr;
+
+            if (mod_name) {
+                lstrcpynA(virtual_syscall32[i].mod_name, mod_name, sizeof(virtual_syscall32[i].mod_name));
+                for (int j = 0; virtual_syscall32[i].mod_name[j]; j++) {
+                    virtual_syscall32[i].mod_name[j] = (char)toupper((unsigned char)virtual_syscall32[i].mod_name[j]);
+                }
+            } else {
+                lstrcpynA(virtual_syscall32[i].mod_name, "DOSCALLS", sizeof(virtual_syscall32[i].mod_name));
+            }
+
+            if (func_name) {
+                lstrcpynA(virtual_syscall32[i].func_name, func_name, sizeof(virtual_syscall32[i].func_name));
+                for (int j = 0; virtual_syscall32[i].func_name[j]; j++) {
+                    virtual_syscall32[i].func_name[j] = (char)toupper((unsigned char)virtual_syscall32[i].func_name[j]);
+                }
+            } else {
+                virtual_syscall32[i].func_name[0] = '\0';
+            }
+
+            return OS2_MAKE_TRAMPOLINE(i);
+        }
+    }
+    return 0;
+}
+
+uint32_t wineos2_get_syscall32_trampoline(const char* mod_name, uint32_t ordinal) {
+    char upper_mod[MAX_PATH];
+    if (!mod_name) return 0;
+
+    lstrcpynA(upper_mod, mod_name, sizeof(upper_mod));
+    for (int j = 0; upper_mod[j]; j++) {
+        upper_mod[j] = (char)toupper((unsigned char)upper_mod[j]);
+    }
+
+    for (uint32_t i = 1; i < SYSCALL32_MAX_ENTRIES; i++) {
+        if (virtual_syscall32[i].present && virtual_syscall32[i].ordinal == ordinal) {
+            if (strncmp(virtual_syscall32[i].mod_name, upper_mod, sizeof(virtual_syscall32[i].mod_name)) == 0) {
+                return OS2_MAKE_TRAMPOLINE(i);
+            }
+        }
+    }
+    return 0;
+}
+
+uint32_t wineos2_get_syscall32_trampoline_by_name(const char* mod_name, const char* func_name) {
+    char upper_mod[MAX_PATH];
+    char upper_func[64];
+    if (!mod_name || !func_name) return 0;
+
+    lstrcpynA(upper_mod, mod_name, sizeof(upper_mod));
+    for (int j = 0; upper_mod[j]; j++) {
+        upper_mod[j] = (char)toupper((unsigned char)upper_mod[j]);
+    }
+
+    lstrcpynA(upper_func, func_name, sizeof(upper_func));
+    for (int j = 0; upper_func[j]; j++) {
+        upper_func[j] = (char)toupper((unsigned char)upper_func[j]);
+    }
+
+    for (uint32_t i = 1; i < SYSCALL32_MAX_ENTRIES; i++) {
+        if (virtual_syscall32[i].present) {
+            if (strncmp(virtual_syscall32[i].mod_name, upper_mod, sizeof(virtual_syscall32[i].mod_name)) == 0 &&
+                strncmp(virtual_syscall32[i].func_name, upper_func, sizeof(virtual_syscall32[i].func_name)) == 0) {
+                return OS2_MAKE_TRAMPOLINE(i);
+                }
+        }
+    }
+    return 0;
+}
+
+
 /* Forward declarations for the loader components */
 int lx_process_object_pages(FILE* file, uint32_t ne_base, void* hdr, void* obj, void* addr);
 int lx_process_ne_segments(FILE* file, uint32_t ne_base, void* ne_header_ptr);
@@ -181,69 +270,77 @@ int wineos2_execute_lx_process_win32(FILE* file, uint32_t ne_lfanew, uint32_t ac
     absolute_obj_table = ne_lfanew + lx_hdr.obj_tbl_offset;
 
     for (i = 0; i < lx_hdr.num_objects && i < MAX_LX_OBJECTS; i++) {
-        LX_OBJECT obj;
         void* allocated_address;
-        DWORD old_protect;
 
         fseek(file, absolute_obj_table + (i * sizeof(LX_OBJECT)), SEEK_SET);
-        if (fread(&obj, sizeof(LX_OBJECT), 1, file) != 1) break;
+        if (fread(&lx_objects[i], sizeof(LX_OBJECT), 1, file) != 1) break;
+        if (lx_objects[i].size == 0) continue;
 
-        if (obj.size == 0) continue;
-
-        allocated_address = VirtualAlloc((LPVOID)(uintptr_t)obj.base_addr, obj.size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        allocated_address = VirtualAlloc((LPVOID)(uintptr_t)lx_objects[i].base_addr,
+                                         lx_objects[i].size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
         if (!allocated_address) {
-            printf("[LX Error] Critical memory allocation mapping failed at 0x%08X\n", obj.base_addr);
+            allocated_address = VirtualAlloc(NULL, lx_objects[i].size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        }
+        if (!allocated_address) {
+            printf("[LX Error] Critical memory allocation mapping failed at 0x%08X\n", lx_objects[i].base_addr);
             return 0;
         }
 
-        if (fread(&lx_objects[i], sizeof(LX_OBJECT), 1, file) != 1) break;
-        if (lx_objects[i].size == 0) continue;
         allocated_objects[i].host_address = allocated_address;
-        allocated_objects[i].base_addr = obj.base_addr;
-        allocated_objects[i].size = obj.size;
-
-        lx_process_object_pages(file, ne_lfanew, &lx_hdr, &obj, allocated_address);
-
-        if (obj.flags & 0x0004) {
-            VirtualProtect(allocated_address, obj.size, PAGE_EXECUTE_READWRITE, &old_protect);
-        } else {
-            VirtualProtect(allocated_address, obj.size, PAGE_READWRITE, &old_protect);
-        }
-
-        if (i + 1 == lx_hdr.eip_obj) target_entry_eip = obj.base_addr + lx_hdr.eip;
+        allocated_objects[i].base_addr    = lx_objects[i].base_addr;
+        allocated_objects[i].size         = lx_objects[i].size;
     }
 
-    lx_process_object_pages(file, ne_lfanew, &lx_hdr, lx_objects, allocated_objects);
-    wineos2_resolve_lx_fixups(file, ne_lfanew, &lx_hdr, lx_objects, allocated_objects);
-
-
-    STARTUPINFOA si = { sizeof(STARTUPINFOA) };
-    PROCESS_INFORMATION pi;
-    CONTEXT thread_ctx;
-
-    BOOL success = CreateProcessA(NULL, "wineos2_stub.exe", NULL, NULL, FALSE,
-                                  CREATE_SUSPENDED, NULL, NULL, &si, &pi);
-    if (!success) {
-        printf("[LX Error] Failed to generate a clean isolated Win32 thread context.\n");
+    /* Process pages and single objects once */
+    if (!lx_process_object_pages(file, ne_lfanew, (void*)&lx_hdr, lx_objects, allocated_objects)) {
+        printf("[LX Error] Failed to map LX object pages.\n");
+        return 0;
+    }
+    if (!wineos2_resolve_lx_fixups(file, ne_lfanew, (void*)&lx_hdr, lx_objects, allocated_objects)) {
+        printf("[LX Error] Failed to resolve LX fixups.\n");
         return 0;
     }
 
-    thread_ctx.ContextFlags = CONTEXT_FULL;
-    GetThreadContext(pi.hThread, &thread_ctx);
+    /* Evaluate initial EIP and ESP from loaded objects */
+    uint32_t initial_stack_top = 0;
+    uint32_t stack_sz = (lx_hdr.stack_size > 0) ? lx_hdr.stack_size : 0x10000;
 
-    wineos2_initialize_lx_stack((void*)(thread_ctx.Esp - 65536), 65536, &thread_ctx);
-    thread_ctx.Eip = target_entry_eip;
-    thread_ctx.Ebx = active_pib_address;
+    if (lx_hdr.eip_obj > 0 && lx_hdr.eip_obj <= lx_hdr.num_objects) {
+        target_entry_eip = (uint32_t)(uintptr_t)allocated_objects[lx_hdr.eip_obj - 1].host_address + lx_hdr.eip;
+    }
+    if (lx_hdr.esp_obj > 0 && lx_hdr.esp_obj <= lx_hdr.num_objects) {
+        initial_stack_top = (uint32_t)(uintptr_t)allocated_objects[lx_hdr.esp_obj - 1].host_address + lx_hdr.esp;
+    } else {
+        PVOID stk_mem = NULL;
+        SIZE_T stk_region = stack_sz;
+        NtAllocateVirtualMemory(GetCurrentProcess(), &stk_mem, 0, &stk_region, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        initial_stack_top = (uint32_t)(uintptr_t)stk_mem + (uint32_t)stk_region;
+    }
 
-    SetThreadContext(pi.hThread, &thread_ctx);
+    OS2_THREAD_START_CTX main_ctx;
+    memset(&main_ctx, 0, sizeof(main_ctx));
+    main_ctx.entry_eip      = target_entry_eip;
+    main_ctx.stack_top      = initial_stack_top;
+    main_ctx.stack_size     = stack_sz;
+    main_ctx.tid            = 1; /* Main thread is always TID 1 */
+    main_ctx.is_main_thread = true;
+    main_ctx.pib            = (POS2_PIB)(uintptr_t)active_pib_address;
 
-    printf("\n--- EMBEDDED ENGINE SYSTEM TRACE END: RUNNING NATIVE 32-BIT LX CONTEXT ---\n\n");
+    printf("\n[LX Loader] Launching 386 Engine -> EIP: 0x%08X | ESP: 0x%08X | PIB: 0x%08X\n",
+           main_ctx.entry_eip, main_ctx.stack_top, active_pib_address);
     fflush(stdout);
 
-    ResumeThread(pi.hThread);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
+    DWORD host_tid = 0;
+    HANDLE hMainThread = os2_create_thread_386(&main_ctx, &host_tid);
+    if (!hMainThread) {
+        printf("[LX Error] Failed to create main 386 execution thread.\n");
+        return 0;
+    }
+
+    NtWaitForSingleObject(hMainThread, FALSE, NULL);
+    NtClose(hMainThread);
     return 1;
+
 }
 
 int wineos2_execute_ne_process(FILE* file, uint32_t ne_lfanew, uint32_t active_pib_address) {

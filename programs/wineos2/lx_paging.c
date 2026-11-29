@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "os2types.h"
+#include "wineos2_386cpu.h"
 
 #pragma pack(push, 1)
 typedef struct {
@@ -254,6 +255,16 @@ void lx_build_module_cache(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* lx_
                 lx_module_cache[i][j] = (char)toupper((unsigned char)lx_module_cache[i][j]);
             }
         }
+        /* Set the dll same first */
+        char dll_filename[256];
+        snprintf(dll_filename, sizeof(dll_filename), "%s.DLL", lx_module_cache[i]);
+
+        /* Load the OS/2 DLL from memory */
+        HMODULE hSubsystem = LoadLibraryA(dll_filename);
+        if (!hSubsystem) {
+            // If fails to lad the specific DLL  (ex: NLS.DLL), defaults to DOSCALLS
+            hSubsystem = LoadLibraryA("DOSCALLS.DLL");
+        }
         printf("[LX Loader] Imported Module [%u]: %s\n", i + 1, lx_module_cache[i]);
     }
 }
@@ -441,16 +452,10 @@ int wineos2_resolve_lx_fixups(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* 
                     else { uint16_t o16 = 0; fread(&o16, 2, 1, file); ord = o16; }
 
                     const char* mod_name = lx_get_cached_module(mod_idx);
-                    printf("[LX Loader] Import Link -> Obj %u Page %u : (dll [%u] %s.DLL .... ordinal #%u)\n",
-                           obj_idx + 1, p + 1, mod_idx, mod_name, ord);
+                    resolved_target_addr = wineos2_get_syscall32_trampoline(mod_name, ord);
 
-                    char dll_name[256] = {0};
-                    snprintf(dll_name, sizeof(dll_name), "%s.dll", mod_name);
-                    HMODULE hMod = GetModuleHandleA(dll_name);
-                    if (!hMod) hMod = LoadLibraryA(dll_name);
-                    if (hMod) {
-                        resolved_target_addr = (uint32_t)(uintptr_t)GetProcAddress(hMod, (LPCSTR)(uintptr_t)ord);
-                    }
+                    printf("[LX Loader] Import Link -> Obj %u Page %u : (%s.DLL #%u) -> Trampoline 0x%08X\n",
+                           obj_idx + 1, p + 1, mod_name, ord, resolved_target_addr);
                 }
                 else if (target_type == 0x02) {
                     /* Imported by Name */
@@ -473,16 +478,10 @@ int wineos2_resolve_lx_fixups(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* 
                     fseek(file, saved_pos, SEEK_SET);
 
                     const char* mod_name = lx_get_cached_module(mod_idx);
-                    printf("[LX Loader] Import Name -> Obj %u Page %u : (dll [%u] %s.DLL .... %s)\n",
-                           obj_idx + 1, p + 1, mod_idx, mod_name, proc_name);
+                    resolved_target_addr = wineos2_get_syscall32_trampoline_by_name(mod_name, proc_name);
 
-                    char dll_name[256] = {0};
-                    snprintf(dll_name, sizeof(dll_name), "%s.dll", mod_name);
-                    HMODULE hMod = GetModuleHandleA(dll_name);
-                    if (!hMod) hMod = LoadLibraryA(dll_name);
-                    if (hMod) {
-                        resolved_target_addr = (uint32_t)(uintptr_t)GetProcAddress(hMod, proc_name);
-                    }
+                    printf("[LX Loader] Import Name -> Obj %u Page %u : (%s.DLL %s) -> Trampoline 0x%08X\n",
+                           obj_idx + 1, p + 1, mod_name, proc_name, resolved_target_addr);
                 }
                 else if (target_type == 0x03) {
                     /* Internal Entry Table Reference */
@@ -532,8 +531,40 @@ int lx_process_object_pages(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* hd
 
         if (!obj_host_base || obj->num_pages == 0) continue;
 
+        /* Garantir que todas as páginas do objeto estão reservadas, committed e graváveis */
+        if (!VirtualAlloc(obj_host_base, obj->num_pages * page_size, MEM_COMMIT, PAGE_READWRITE)) {
+            for (uint32_t k = 0; k < obj->num_pages; k++) {
+                uint8_t* page_ptr = obj_host_base + (k * page_size);
+                if (!VirtualAlloc(page_ptr, page_size, MEM_COMMIT, PAGE_READWRITE)) {
+                    if (!VirtualAlloc(page_ptr, page_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) {
+                        /* Se o endereço adjacente estiver ocupado, realoca o objeto inteiro num bloco contíguo */
+                        uint8_t* new_base = (uint8_t*)VirtualAlloc(NULL, obj->num_pages * page_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+                        if (!new_base) return 0;
+                        memcpy(new_base, obj_host_base, k * page_size);
+                        obj_host_base = new_base;
+                        allocated_objects[i].host_address = new_base;
+                        break;
+                    }
+                }
+            }
+        }
+
+        /* Se page_tbl_idx == 0, o objeto é puramente zero-filled (.bss) sem entradas na Object Page Map */
+        if (obj->page_tbl_idx == 0) {
+            memset(obj_host_base, 0, obj->num_pages * page_size);
+            continue;
+        }
+
         for (uint32_t p = 0; p < obj->num_pages; p++) {
             uint32_t global_page_idx = (obj->page_tbl_idx - 1) + p;
+            uint8_t* dest_addr = obj_host_base + (p * page_size);
+
+            /* Proteção contra índices fora do total de páginas do cabeçalho */
+            if (hdr->num_pages > 0 && global_page_idx >= hdr->num_pages) {
+                memset(dest_addr, 0, page_size);
+                continue;
+            }
+
             uint32_t map_entry_offset = obj_map_base + (global_page_idx * sizeof(LX_PAGE_ENTRY));
 
             LX_PAGE_ENTRY page_entry;
@@ -543,7 +574,6 @@ int lx_process_object_pages(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* hd
                 return 0;
             }
 
-            uint8_t* dest_addr = obj_host_base + (p * page_size);
             uint32_t file_data_pos = hdr->data_pages_offset + (page_entry.page_data_offset << hdr->pages_shift);
 
             switch (page_entry.flags) {
