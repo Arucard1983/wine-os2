@@ -11,12 +11,15 @@
 
 #include "os2types.h"
 #include "wineos2_286cpu.h"
+#include "wineos2_386cpu.h"
 
 OS2_LDT_ENTRY* virtual_ldt = NULL;
+OS2_SYSCALL32_ENTRY* virtual_syscall32 = NULL;
 
-/* Define the function pointer type for the callgate registration routine */
 typedef uint16_t (CDECL *PFN_wineos2_register_callgate)(const char* mod_name, uint16_t ordinal, const char* func_name, uint16_t param_bytes, void* thunk_ptr);
 typedef void* (CDECL *PFN_wineos2_get_ldt_ptr)(void);
+typedef void* (CDECL *PFN_wineos2_get_syscall32_ptr)(void);
+typedef uint32_t (CDECL *PFN_wineos2_register_syscall32)(const char* mod_name, uint32_t ordinal, const char* func_name, void* thunk_ptr);
 
 /* =========================================================================
  * 32-BIT NATIVE CORES (LX Subsystem - Routes directly to Win32 Console API)
@@ -29,13 +32,13 @@ APIRET CDECL os2_KbdCharIn(PKBDKEYINFO pkbci, ULONG fWait, HKBD hkbd) {
 
     if (hkbd != 0) return 439; /* ERROR_KBD_INVALID_HANDLE */
     if (!pkbci) return 87;     /* ERROR_INVALID_PARAMETER */
-    
+
     memset(pkbci, 0, sizeof(KBDKEYINFO));
 
     if (fWait == 0) { /* IO_NOWAIT */
         DWORD events = 0;
         GetNumberOfConsoleInputEvents(hInput, &events);
-        if (events == 0) return NO_ERROR; 
+        if (events == 0) return NO_ERROR;
     }
 
     while (ReadConsoleInputA(hInput, &ir, 1, &read) && read > 0) {
@@ -112,7 +115,7 @@ uint16_t os2_Kbd16CharIn(CPU286_Context* ctx) {
     if (!host_info) return 87;
 
     APIRET rc = os2_KbdCharIn(host_info, (ULONG)fWait, (HKBD)hkbd);
-    return (uint16_t)rc; 
+    return (uint16_t)rc;
 }
 
 uint16_t os2_Kbd16StringIn(CPU286_Context* ctx) {
@@ -163,17 +166,46 @@ uint16_t os2_Kbd16FlushBuffer(CPU286_Context* ctx) {
 }
 
 /* =========================================================================
- * SUBSYSTEM INITIALIZATION - AUTONOMOUS BOOTSTRAP PIPELINE
+ * 32-BIT EMULATED CORES (LX Subsystem Marshalling)
  * ========================================================================= */
 
+uint32_t os2_Kbd32CharIn(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_KbdCharIn((PKBDKEYINFO)(uintptr_t)args[0], args[1], (HKBD)args[2]);
+}
+
+uint32_t os2_Kbd32StringIn(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_KbdStringIn((PCH)(uintptr_t)args[0], (PSTRINGINBUF)(uintptr_t)args[1], args[2], (HKBD)args[3]);
+}
+
+uint32_t os2_Kbd32SetStatus(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_KbdSetStatus((PKBDSTATUS)(uintptr_t)args[0], (HKBD)args[1]);
+}
+
+uint32_t os2_Kbd32GetStatus(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_KbdGetStatus((PKBDSTATUS)(uintptr_t)args[0], (HKBD)args[1]);
+}
+
+uint32_t os2_Kbd32FlushBuffer(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_KbdFlushBuffer((HKBD)args[0]);
+}
+
+/* =========================================================================
+ * SUBSYSTEM INITIALIZATION
+ * ========================================================================= */
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
         HMODULE hCore;
         PFN_wineos2_register_callgate pfnRegister;
         PFN_wineos2_get_ldt_ptr pfnGetLdt;
+        PFN_wineos2_get_syscall32_ptr pfnGetSyscall32;
+        PFN_wineos2_register_syscall32 pfnRegister32;
 
         DisableThreadLibraryCalls(hinstDLL);
-
         hCore = GetModuleHandleA(NULL);
         if (!hCore) return FALSE;
 
@@ -183,13 +215,25 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister = (PFN_wineos2_register_callgate)GetProcAddress(hCore, "wineos2_register_callgate");
         if (!pfnRegister) return FALSE;
 
-        pfnRegister("KBDCALLS", 4,  "KBDCHARIN", 8,  os2_Kbd16CharIn);      /* Ptr(4) + USHORT(2) + USHORT(2) */
-        pfnRegister("KBDCALLS", 9,  "KBDSTRINGIN", 12, os2_Kbd16StringIn);    /* Ptr(4) + Ptr(4) + USHORT(2) + USHORT(2) */
-        pfnRegister("KBDCALLS", 19, "KBDSETSTATUS", 6,  os2_Kbd16SetStatus);   /* Ptr(4) + USHORT(2) */
-        pfnRegister("KBDCALLS", 29, "KBDGETSTATUS", 6,  os2_Kbd16GetStatus);   /* Ptr(4) + USHORT(2) */
-        pfnRegister("KBDCALLS", 42, "KBDFLUSHBUFFER", 2,  os2_Kbd16FlushBuffer); /* USHORT(2) */
+        pfnGetSyscall32 = (PFN_wineos2_get_syscall32_ptr)GetProcAddress(hCore, "wineos2_get_syscall32_ptr");
+        if (pfnGetSyscall32) virtual_syscall32 = (OS2_SYSCALL32_ENTRY*)pfnGetSyscall32();
 
+        pfnRegister32 = (PFN_wineos2_register_syscall32)GetProcAddress(hCore, "wineos2_register_syscall32");
+        if (!pfnRegister32) return FALSE;
+
+        /* 16-bit NE Callgates */
+        pfnRegister("KBDCALLS", 4,  "KBDCHARIN",      8,  os2_Kbd16CharIn);
+        pfnRegister("KBDCALLS", 9,  "KBDSTRINGIN",    12, os2_Kbd16StringIn);
+        pfnRegister("KBDCALLS", 10, "KBDGETSTATUS",   6,  os2_Kbd16GetStatus);
+        pfnRegister("KBDCALLS", 11, "KBDSETSTATUS",   6,  os2_Kbd16SetStatus);
+        pfnRegister("KBDCALLS", 13, "KBDFLUSHBUFFER", 2,  os2_Kbd16FlushBuffer);
+
+        /* 32-bit LX Syscalls (Official OS/2 KBDCALLS Ordinals) */
+        pfnRegister32("KBDCALLS", 4,  "KBDCHARIN",      os2_Kbd32CharIn);
+        pfnRegister32("KBDCALLS", 9,  "KBDSTRINGIN",    os2_Kbd32StringIn);
+        pfnRegister32("KBDCALLS", 10, "KBDGETSTATUS",   os2_Kbd32GetStatus);
+        pfnRegister32("KBDCALLS", 11, "KBDSETSTATUS",   os2_Kbd32SetStatus);
+        pfnRegister32("KBDCALLS", 13, "KBDFLUSHBUFFER", os2_Kbd32FlushBuffer);
     }
     return TRUE;
 }
-
