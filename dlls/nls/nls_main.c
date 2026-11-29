@@ -12,11 +12,15 @@
 
 #include "os2types.h"
 #include "wineos2_286cpu.h"
+#include "wineos2_386cpu.h"
 
 OS2_LDT_ENTRY* virtual_ldt = NULL;
+OS2_SYSCALL32_ENTRY* virtual_syscall32 = NULL;
 
 typedef uint16_t (CDECL *PFN_wineos2_register_callgate)(const char* mod_name, uint16_t ordinal, const char* func_name, uint16_t param_bytes, void* thunk_ptr);
 typedef void* (CDECL *PFN_wineos2_get_ldt_ptr)(void);
+typedef void* (CDECL *PFN_wineos2_get_syscall32_ptr)(void);
+typedef uint32_t (CDECL *PFN_wineos2_register_syscall32)(const char* mod_name, uint32_t ordinal, const char* func_name, void* thunk_ptr);
 
 /* =========================================================================
  * 32-BIT NATIVE CORES (LX Subsystem - Native NLS Logic)
@@ -95,17 +99,31 @@ uint16_t os2_Dos16GetDBCSEv(CPU286_Context* ctx) {
 }
 
 /* =========================================================================
- * SUBSYSTEM INITIALIZATION - AUTONOMOUS BOOTSTRAP PIPELINE
+ * 32-BIT EMULATED CORES (LX Subsystem Marshalling)
  * ========================================================================= */
 
+uint32_t os2_Dos32QueryCollate(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosQueryCollate(args[0], (PVOID)(uintptr_t)args[1], (PBYTE)(uintptr_t)args[2], (PULONG)(uintptr_t)args[3]);
+}
+
+uint32_t os2_Dos32QueryDBCSEnv(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosQueryDBCSEnv(args[0], (PVOID)(uintptr_t)args[1], (PBYTE)(uintptr_t)args[2]);
+}
+
+/* =========================================================================
+ * SUBSYSTEM INITIALIZATION
+ * ========================================================================= */
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
         HMODULE hCore;
         PFN_wineos2_register_callgate pfnRegister;
         PFN_wineos2_get_ldt_ptr pfnGetLdt;
+        PFN_wineos2_get_syscall32_ptr pfnGetSyscall32;
+        PFN_wineos2_register_syscall32 pfnRegister32;
 
         DisableThreadLibraryCalls(hinstDLL);
-
         hCore = GetModuleHandleA(NULL);
         if (!hCore) return FALSE;
 
@@ -115,11 +133,21 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister = (PFN_wineos2_register_callgate)GetProcAddress(hCore, "wineos2_register_callgate");
         if (!pfnRegister) return FALSE;
 
-        /* NLS Ordinals tables */
-        pfnRegister("NLS", 2, "DOSGETCOLLATE", 14, os2_Dos16GetCollate); /* USHORT(2) + 3*FarPtr(12) = 14 */
-        pfnRegister("NLS", 4, "DOSGETDBCSEV", 10, os2_Dos16GetDBCSEv);  /* USHORT(2) + 2*FarPtr(8)  = 10 */
+        pfnGetSyscall32 = (PFN_wineos2_get_syscall32_ptr)GetProcAddress(hCore, "wineos2_get_syscall32_ptr");
+        if (pfnGetSyscall32) virtual_syscall32 = (OS2_SYSCALL32_ENTRY*)pfnGetSyscall32();
 
-        printf("[NLS] Dynamic Callgates allocated sucessfully!\n");
+        pfnRegister32 = (PFN_wineos2_register_syscall32)GetProcAddress(hCore, "wineos2_register_syscall32");
+        if (!pfnRegister32) return FALSE;
+
+        /* 16-bit NE Callgates */
+        pfnRegister("NLS", 2, "DOSGETCOLLATE", 14, os2_Dos16GetCollate);
+        pfnRegister("NLS", 4, "DOSGETDBCSEV",  10, os2_Dos16GetDBCSEv);
+
+        /* 32-bit LX Syscalls (Official OS/2 NLS Ordinals: #5 DosQueryCollate, #6 DosQueryDBCSEnv) */
+        pfnRegister32("NLS", 5, "DOSQUERYCOLLATE", os2_Dos32QueryCollate);
+        pfnRegister32("NLS", 6, "DOSQUERYDBCSENV", os2_Dos32QueryDBCSEnv);
+
+        printf("[NLS] Dynamic 16/32-bit tables allocated successfully!\n");
         fflush(stdout);
     }
     return TRUE;

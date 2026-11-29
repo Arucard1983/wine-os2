@@ -1,7 +1,6 @@
 MODULE    = nls.dll
 IMPORTLIB = nls
 
-# Link contra as APIs centrais nativas do Wine
 IMPORTS   = ntdll
 
 ENABLE_ARCHS = i386
