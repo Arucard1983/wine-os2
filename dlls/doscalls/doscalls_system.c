@@ -12,6 +12,7 @@
 
 #include "os2types.h"
 #include "wineos2_286cpu.h"
+#include "wineos2_386cpu.h"
 
 #define WINEOS2_REG_ENV "Software\\Wine\\WineOS2\\Environment"
 
@@ -154,6 +155,12 @@ APIRET CDECL os2_DosSetVec(ULONG vecNum, PVOID pHandler, PVOID pPrevHandler) {
     return NO_ERROR;
 }
 
+/* DosGetInfoBlocks (#312) - Return PTIB and PPIB directly to CPU context */
+APIRET CDECL os2_DosGetInfoBlocks(POS2_TIB *pptib, POS2_PIB *pppib) {
+    if (!pptib && !pppib) return 87;
+    return NO_ERROR;
+}
+
 /* =========================================================================
  * 16-BIT EMULATED CORES (NE Subsystem Environment Marshalling)
  * ========================================================================= */
@@ -274,4 +281,49 @@ uint16_t os2_Dos16SetVec(CPU286_Context* ctx) {
         return 0; /* NO_ERROR */
 }
 
+/* =========================================================================
+ * 32-BIT EMULATED CORES (LX Subsystem Environment Marshalling)
+ * ========================================================================= */
+
+uint32_t os2_Dos32GetVersion(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosGetVersion((PULONG)(uintptr_t)args[0]);
+}
+
+uint32_t os2_Dos32GetMachineMode(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosGetMachineMode((PBYTE)(uintptr_t)args[0]);
+}
+
+uint32_t os2_Dos32QuerySysInfo(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosQuerySysInfo(args[0], args[1], (PVOID)(uintptr_t)args[2], args[3]);
+}
+
+uint32_t os2_Dos32SearchPath(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosSearchPath(
+        args[0],                          /* flags */
+        (const char *)(uintptr_t)args[1], /* pszPathRef */
+                             (const char *)(uintptr_t)args[2], /* pszFilename */
+                             (PBYTE)(uintptr_t)args[3],        /* pBuf */
+                             args[4]                           /* cbBuf */
+    );
+}
+
+uint32_t os2_Dos32SetVec(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosSetVec(args[0], (PVOID)(uintptr_t)args[1], (PVOID)(uintptr_t)args[2]);
+}
+
+
+uint32_t os2_Dos32GetInfoBlocks(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    POS2_TIB *pptib = (POS2_TIB *)(uintptr_t)args[0];
+    POS2_PIB *pppib = (POS2_PIB *)(uintptr_t)args[1];
+
+    if (pptib) *pptib = cpu->tib;
+    if (pppib) *pppib = cpu->pib;
+    return NO_ERROR;
+}
 

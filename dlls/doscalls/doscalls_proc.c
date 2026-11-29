@@ -12,9 +12,10 @@
 
 #include "os2types.h"
 #include "wineos2_286cpu.h"
+#include "wineos2_386cpu.h"
 
 /* =========================================================================
- * 32-BIT NATIVE CORES (LX Subsystem Process APIs - KERNEL32 acceptable wrapper)
+ * 32-BIT NATIVE CORES (Subsystem Process APIs - KERNEL32 acceptable wrapper)
  * ========================================================================= */
 
 APIRET CDECL os2_DosExecPgm(char* pObjname, ULONG cbObjname, ULONG execFlags,
@@ -126,4 +127,21 @@ uint16_t os2_Dos16ExecPgm(CPU286_Context* ctx) {
                     }
 
                 return (uint16_t)rc;
+}
+
+/* =========================================================================
+ * 32-BIT EMULATED CORES (LX Subsystem Process Marshalling)
+ * ========================================================================= */
+
+uint32_t os2_Dos32ExecPgm(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosExecPgm(
+        (char *)(uintptr_t)args[0],       /* pObjname */
+                          args[1],                          /* cbObjname */
+                          args[2],                          /* execFlags */
+                          (const char *)(uintptr_t)args[3], /* pArg */
+                          (const char *)(uintptr_t)args[4], /* pEnv */
+                          (PVOID)(uintptr_t)args[5],        /* pResult */
+                          (const char *)(uintptr_t)args[6]  /* pPgmname */
+    );
 }

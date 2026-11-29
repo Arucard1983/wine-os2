@@ -13,6 +13,7 @@
 
 #include "os2types.h"
 #include "wineos2_286cpu.h"
+#include "wineos2_386cpu.h"
 
 /* Shared selector base from doscalls_main.c initialization sequence */
 extern OS2_LDT_ENTRY* virtual_ldt;
@@ -30,7 +31,7 @@ extern OS2_LDT_ENTRY* virtual_ldt;
 #define OS2_OBJ_TILE      0x00000010  /* 16-bit compatible mapping (LDT) */
 #define OS2_PAG_COMMIT    0x00000010  /* On some version share bit or set 0x10 */
 
-/* LX call */
+/* API call */
 APIRET CDECL os2_DosAllocMem(PVOID *ppBaseAddress, ULONG cbSize, ULONG ulFlags) {
     ULONG protect = PAGE_NOACCESS;
     SIZE_T region_size = cbSize;
@@ -85,6 +86,27 @@ APIRET CDECL os2_DosAllocMem(PVOID *ppBaseAddress, ULONG cbSize, ULONG ulFlags) 
     *ppBaseAddress = allocation_address;
     
     return 0; /* NO_ERROR (0) */
+}
+
+APIRET CDECL os2_DosFreeMem(PVOID pBaseAddress) {
+    if (!pBaseAddress) return 87; /* ERROR_INVALID_PARAMETER */
+        SIZE_T region_size = 0;
+    NTSTATUS status = NtFreeVirtualMemory(NtCurrentProcess(), &pBaseAddress, &region_size, MEM_RELEASE);
+    return (status == STATUS_SUCCESS) ? NO_ERROR : 87;
+}
+
+/* =========================================================================
+ * 32-BIT EMULATED CORES (LX Subsystem Memory Marshalling)
+ * ========================================================================= */
+
+uint32_t os2_Dos32AllocMem(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosAllocMem((PVOID *)(uintptr_t)args[0], args[1], args[2]);
+}
+
+uint32_t os2_Dos32FreeMem(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosFreeMem((PVOID)(uintptr_t)args[0]);
 }
 
 

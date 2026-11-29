@@ -13,16 +13,17 @@
 
 #include "os2types.h"
 #include "wineos2_286cpu.h"
+#include "wineos2_386cpu.h"
 
 OS2_LDT_ENTRY* virtual_ldt = NULL;
 OS2_IDT_ENTRY* virtual_idt = NULL;
+OS2_SYSCALL32_ENTRY* virtual_syscall32 = NULL;
 
 typedef uint16_t (CDECL *PFN_wineos2_register_callgate)(const char* mod_name, uint16_t ordinal, const char* func_name, uint16_t param_bytes, void* thunk_ptr);
 typedef void* (CDECL *PFN_wineos2_get_ldt_ptr)(void);
 typedef void* (CDECL *PFN_wineos2_get_idt_ptr)(void);
-
-/* Manual redeclarations of NTDLL functions not conflicting with winternl.h */
-NTSYSAPI NTSTATUS NTAPI NtTerminateProcess(HANDLE handle, NTSTATUS exit_status);
+typedef void* (CDECL *PFN_wineos2_get_syscall32_ptr)(void);
+typedef uint32_t(CDECL *PFN_wineos2_register_syscall32)(const char* mod_name, uint32_t ordinal, const char* func_name, void* thunk_ptr);
 
 /* =========================================================================
  * EXTERNAL LINKS TO DOMAIN LOGIC MODULES (32-BIT LX)
@@ -52,7 +53,6 @@ extern APIRET CDECL os2_DosGetMachineMode(PBYTE pMode);
 /* =========================================================================
  * EXTERNAL LINKS TO 16-BIT EMULATED HANDLERS (NE Subsystem)
  * ========================================================================= */
-/* Memory, System and Process 16-bit modules */
 extern uint16_t os2_Dos16Allocseg(CPU286_Context* ctx);
 extern uint16_t os2_Dos16ReAllocseg(CPU286_Context* ctx);
 extern uint16_t os2_Dos16GetMachineMode(CPU286_Context* ctx);
@@ -60,8 +60,6 @@ extern uint16_t os2_Dos16SetVec(CPU286_Context* ctx);
 extern uint16_t os2_Dos16ExecPgm(CPU286_Context* ctx);
 extern uint16_t os2_Dos16SearchPath(CPU286_Context* ctx);
 extern uint16_t os2_Dos16GetVersion(CPU286_Context* ctx);
-
-/* FIX: Restored missing file subsystem 16-bit external declarations */
 extern uint16_t os2_Dos16ChgFilePtr(CPU286_Context* ctx);
 extern uint16_t os2_Dos16Close(CPU286_Context* ctx);
 extern uint16_t os2_Dos16Delete(CPU286_Context* ctx);
@@ -74,6 +72,44 @@ extern uint16_t os2_Dos16QFileMode(CPU286_Context* ctx);
 extern uint16_t os2_Dos16QHandType(CPU286_Context* ctx);
 extern uint16_t os2_Dos16SetFileInfo(CPU286_Context* ctx);
 extern uint16_t os2_Dos16SetFileMode(CPU286_Context* ctx);
+extern uint16_t os2_Dos16CreateThread(CPU286_Context* ctx);
+extern uint16_t os2_Dos16SuspendThread(CPU286_Context* ctx);
+extern uint16_t os2_Dos16ResumeThread(CPU286_Context* ctx);
+extern uint16_t os2_Dos16Sleep(CPU286_Context* ctx);
+
+/* =========================================================================
+ * EXTERNAL LINKS TO 32-BIT EMULATED HANDLERS (LX Subsystem)
+ * ========================================================================= */
+extern uint32_t os2_Dos32Open(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32Close(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32Delete(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32FindFirst(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32FindNext(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SetFilePtr(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SetFileSize(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryFileInfo(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryFileMode(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SetFileMode(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SetFileInfo(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryHType(CPU386_STATE *cpu);
+
+extern uint32_t os2_Dos32AllocMem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32FreeMem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32ExecPgm(CPU386_STATE *cpu);
+
+extern uint32_t os2_Dos32GetVersion(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32GetMachineMode(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QuerySysInfo(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SearchPath(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SetVec(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32GetInfoBlocks(CPU386_STATE *cpu);
+
+extern uint32_t os2_Dos32CreateThread(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SuspendThread(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32ResumeThread(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32Sleep(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32KillThread(CPU386_STATE *cpu);
+
 
 /* Helper to map standard OS/2 console handles to NT native handles */
 static inline HANDLE map_os2_handle_to_nt(ULONG hFile) {
@@ -129,11 +165,17 @@ APIRET CDECL os2_DosRead(ULONG hFile, PVOID pBuffer, ULONG cbRead, PULONG pBytes
 }
 
 APIRET CDECL os2_DosExit(ULONG action, ULONG result) {
-    printf("[DOSCALLS] DosExit 32-bit cascading process termination down to NTDLL.\n");
+    if (action == EXIT_THREAD) {
+        printf("[DOSCALLS] DosExit (EXIT_THREAD) -> Terminating current thread.\n");
+        fflush(stdout);
+        RtlExitUserThread((NTSTATUS)result);
+    }
+    printf("[DOSCALLS] DosExit (EXIT_PROCESS) -> Terminating process.\n");
     fflush(stdout);
     NtTerminateProcess(GetCurrentProcess(), (NTSTATUS)result);
     return NO_ERROR;
 }
+
 
 /* =========================================================================
  * 16-BIT EMULATED CORES (NE Subsystem - Stack Preservation & Alignment Fix)
@@ -190,6 +232,26 @@ uint16_t os2_Dos16Read(CPU286_Context* ctx) {
 }
 
 /* =========================================================================
+ * 32-BIT EMULATED CORES (LX Subsystem - Stack Preservation & Alignment Fix)
+ * ========================================================================= */
+
+uint32_t os2_Dos32Write(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosWrite(args[0], (PVOID)(uintptr_t)args[1], args[2], (PULONG)(uintptr_t)args[3]);
+}
+
+uint32_t os2_Dos32Read(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosRead(args[0], (PVOID)(uintptr_t)args[1], args[2], (PULONG)(uintptr_t)args[3]);
+}
+
+uint32_t os2_Dos32Exit(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    cpu386_request_exit(cpu, args[0], args[1]);
+    return NO_ERROR;
+}
+
+/* =========================================================================
  * SUBSYSTEM INITIALIZATION - AUTONOMOUS BOOTSTRAP PIPELINE
  * ========================================================================= */
 
@@ -197,8 +259,10 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
         HMODULE hCore;
         PFN_wineos2_register_callgate pfnRegister;
+        PFN_wineos2_register_syscall32 pfnRegister32;
         PFN_wineos2_get_ldt_ptr pfnGetLdt;
         PFN_wineos2_get_idt_ptr pfnGetIdt;
+        PFN_wineos2_get_syscall32_ptr pfnGetSyscall32;
 
         DisableThreadLibraryCalls(hinstDLL);
 
@@ -214,7 +278,13 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister = (PFN_wineos2_register_callgate)GetProcAddress(hCore, "wineos2_register_callgate");
         if (!pfnRegister) return FALSE;
 
-                /* Ordinal & Name execution callback registration table for DOSCALLS */
+        pfnGetSyscall32 = (PFN_wineos2_get_syscall32_ptr)GetProcAddress(hCore, "wineos2_get_syscall32_ptr");
+        if (pfnGetSyscall32) virtual_syscall32 = (OS2_SYSCALL32_ENTRY*)pfnGetSyscall32();
+
+        pfnRegister32 = (PFN_wineos2_register_syscall32)GetProcAddress(hCore, "wineos2_register_syscall32");
+        if (!pfnRegister32) return FALSE;
+
+        /* Ordinal & Name execution callback registration table for DOSCALLS 16-bits */
         pfnRegister("DOSCALLS", 5,   "DOSEXIT",           4,  os2_Dos16Exit);
         pfnRegister("DOSCALLS", 34,  "DOSALLOCSEG",       8,  os2_Dos16Allocseg);
         pfnRegister("DOSCALLS", 38,  "DOSREALLOCSEG",     4,  os2_Dos16ReAllocseg);
@@ -236,7 +306,40 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("DOSCALLS", 137, "DOSREAD",           12, os2_Dos16Read);
         pfnRegister("DOSCALLS", 138, "DOSWRITE",          12, os2_Dos16Write);
         pfnRegister("DOSCALLS", 144, "DOSEXECPGM",        20, os2_Dos16ExecPgm);
+        pfnRegister("DOSCALLS", 145, "DOSCREATETHREAD",   12, os2_Dos16CreateThread);
         pfnRegister("DOSCALLS", 151, "DOSSEARCHPATH",     16, os2_Dos16SearchPath);
+
+        /* Ordinal & Name execution callback registration table for DOSCALLS 32-bits */
+        pfnRegister32("DOSCALLS", 49,  "DOSGETMACHINEMODE", os2_Dos32GetMachineMode);
+        pfnRegister32("DOSCALLS", 75,  "DOSQUERYFILEMODE",  os2_Dos32QueryFileMode);
+        pfnRegister32("DOSCALLS", 84,  "DOSSETFILEMODE",    os2_Dos32SetFileMode);
+        pfnRegister32("DOSCALLS", 89,  "DOSSETVEC",         os2_Dos32SetVec);
+        pfnRegister32("DOSCALLS", 92,  "DOSGETVERSION",     os2_Dos32GetVersion);
+        pfnRegister32("DOSCALLS", 111, "DOSKILLTHREAD",     os2_Dos32KillThread);
+        pfnRegister32("DOSCALLS", 218, "DOSSETFILEINFO",    os2_Dos32SetFileInfo);
+        pfnRegister32("DOSCALLS", 224, "DOSQUERYHTYPE",     os2_Dos32QueryHType);
+        pfnRegister32("DOSCALLS", 228, "DOSSEARCHPATH",     os2_Dos32SearchPath);
+        pfnRegister32("DOSCALLS", 229, "DOSSLEEP",          os2_Dos32Sleep);
+        pfnRegister32("DOSCALLS", 234, "DOSEXIT",           os2_Dos32Exit);
+        pfnRegister32("DOSCALLS", 237, "DOSRESUMETHREAD",   os2_Dos32ResumeThread);
+        pfnRegister32("DOSCALLS", 238, "DOSSUSPENDTHREAD",  os2_Dos32SuspendThread);
+        pfnRegister32("DOSCALLS", 256, "DOSSETFILEPTR",     os2_Dos32SetFilePtr);
+        pfnRegister32("DOSCALLS", 257, "DOSCLOSE",          os2_Dos32Close);
+        pfnRegister32("DOSCALLS", 259, "DOSDELETE",         os2_Dos32Delete);
+        pfnRegister32("DOSCALLS", 264, "DOSFINDFIRST",      os2_Dos32FindFirst);
+        pfnRegister32("DOSCALLS", 265, "DOSFINDNEXT",       os2_Dos32FindNext);
+        pfnRegister32("DOSCALLS", 272, "DOSSETFILESIZE",    os2_Dos32SetFileSize);
+        pfnRegister32("DOSCALLS", 273, "DOSOPEN",           os2_Dos32Open);
+        pfnRegister32("DOSCALLS", 279, "DOSQUERYFILEINFO",  os2_Dos32QueryFileInfo);
+        pfnRegister32("DOSCALLS", 281, "DOSREAD",           os2_Dos32Read);
+        pfnRegister32("DOSCALLS", 282, "DOSWRITE",          os2_Dos32Write);
+        pfnRegister32("DOSCALLS", 283, "DOSEXECPGM",        os2_Dos32ExecPgm);
+        pfnRegister32("DOSCALLS", 299, "DOSALLOCMEM",       os2_Dos32AllocMem);
+        pfnRegister32("DOSCALLS", 304, "DOSFREEMEM",        os2_Dos32FreeMem);
+        pfnRegister32("DOSCALLS", 311, "DOSCREATETHREAD",   os2_Dos32CreateThread);
+        pfnRegister32("DOSCALLS", 312, "DOSGETINFOBLOCKS",  os2_Dos32GetInfoBlocks);
+        pfnRegister32("DOSCALLS", 348, "DOSQUERYSYSINFO",   os2_Dos32QuerySysInfo);
+
 
         printf("[Doscalls] Autonomous 16/32-bit Core Engine registration completed via NTDLL pipeline.\n");
         fflush(stdout);

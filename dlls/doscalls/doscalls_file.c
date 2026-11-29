@@ -13,6 +13,7 @@
 
 #include "os2types.h"
 #include "wineos2_286cpu.h"
+#include "wineos2_386cpu.h"
 
 /* Local declarations for Volume/Device structures to avoid header conflicts */
 typedef struct _FILE_FS_DEVICE_INFORMATION {
@@ -57,7 +58,7 @@ static BOOL resolve_os2_path_via_wine(const char* os2_path, POBJECT_ATTRIBUTES p
 }
 
 /* =========================================================================
- * 32-BIT NATIVE CORES (LX Subsystem Core File System APIs)
+ * MAIN OS/2 API
  * ========================================================================= */
 
 APIRET CDECL os2_DosOpen(const char* pszFileName, PULONG phFile, PULONG pulAction,
@@ -276,7 +277,7 @@ APIRET CDECL os2_DosOpen(const char* pszFileName, PULONG phFile, PULONG pulActio
                                                            status = NtSetInformationFile(nt_handle, &io_status, &pos_info, sizeof(pos_info), FilePositionInformation);
                                                            if (status == STATUS_SUCCESS) {
                                                                /* FIX: Dereferenced pointer assignation typecast fixes */
-                                                               if (ibActual) ibActual = (ULONG)pos_info.CurrentByteOffset.QuadPart;
+                                                               if (ibActual) *ibActual = (ULONG)pos_info.CurrentByteOffset.QuadPart;
                                                                return NO_ERROR;
                                                            }
                                                            /* FIX: Closed missing comment tags syntax block */
@@ -390,6 +391,120 @@ APIRET CDECL os2_DosOpen(const char* pszFileName, PULONG phFile, PULONG pulActio
                                                          }
                                                          return 6;
                                                        }
+
+                                                       /* =========================================================================
+                                                        * 32-BIT EMULATED CORES (LX Subsystem File Operations Marshalling)
+                                                        * ========================================================================= */
+
+                                                       uint32_t os2_Dos32Open(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosOpen(
+                                                               (const char *)(uintptr_t)args[0], /* pszFileName */
+                                                                              (PULONG)(uintptr_t)args[1],       /* phFile */
+                                                                              (PULONG)(uintptr_t)args[2],       /* pulAction */
+                                                                              args[3],                          /* cbFile */
+                                                                              args[4],                          /* ulAttribute */
+                                                                              args[5],                          /* fsOpenFlags */
+                                                                              args[6],                          /* fsOpenMode */
+                                                                              (PVOID)(uintptr_t)args[7]         /* pEABuf */
+                                                           );
+                                                       }
+
+                                                       uint32_t os2_Dos32Close(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosClose(args[0]);
+                                                       }
+
+                                                       uint32_t os2_Dos32Delete(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosDelete((const char *)(uintptr_t)args[0], args[1]);
+                                                       }
+
+                                                       uint32_t os2_Dos32FindFirst(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosFindFirst(
+                                                               (const char *)(uintptr_t)args[0], /* pszFileSpec */
+                                                                                   (PULONG)(uintptr_t)args[1],       /* phDir */
+                                                                                   args[2],                          /* ulAttribute */
+                                                                                   (PVOID)(uintptr_t)args[3],        /* pFindBuf */
+                                                                                   args[4],                          /* cbFindBuf */
+                                                                                   (PULONG)(uintptr_t)args[5],       /* pcFindCount */
+                                                                                   args[6]                           /* ulInfoLevel */
+                                                           );
+                                                       }
+
+                                                       uint32_t os2_Dos32FindNext(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosFindNext(
+                                                               args[0],                          /* hDir */
+                                                               (PVOID)(uintptr_t)args[1],        /* pFindBuf */
+                                                                                  args[2],                          /* cbFindBuf */
+                                                                                  (PULONG)(uintptr_t)args[3]        /* pcFindCount */
+                                                           );
+                                                       }
+
+                                                       uint32_t os2_Dos32SetFilePtr(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosSetFilePtr(
+                                                               args[0],                          /* hFile */
+                                                               (LONG)args[1],                    /* ib */
+                                                                                    args[2],                          /* method */
+                                                                                    (PULONG)(uintptr_t)args[3]        /* ibActual */
+                                                           );
+                                                       }
+
+                                                       uint32_t os2_Dos32SetFileSize(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosSetFileSize(args[0], args[1]);
+                                                       }
+
+                                                       uint32_t os2_Dos32QueryFileInfo(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosQueryFileInfo(
+                                                               args[0],                          /* hFile */
+                                                               args[1],                          /* ulInfoLevel */
+                                                               (PVOID)(uintptr_t)args[2],        /* pBuf */
+                                                                                       args[3]                           /* cbBuf */
+                                                           );
+                                                       }
+
+                                                       uint32_t os2_Dos32QueryFileMode(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosQueryFileMode(
+                                                               (const char *)(uintptr_t)args[0], /* pszFileName */
+                                                                                       (PULONG)(uintptr_t)args[1],       /* pulAttribute */
+                                                                                       args[2]                           /* ulReserved */
+                                                           );
+                                                       }
+
+                                                       uint32_t os2_Dos32SetFileMode(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosSetFileMode(
+                                                               (const char *)(uintptr_t)args[0], /* pszFileName */
+                                                                                     args[1],                          /* ulAttribute */
+                                                                                     args[2]                           /* ulReserved */
+                                                           );
+                                                       }
+
+                                                       uint32_t os2_Dos32SetFileInfo(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosSetFileInfo(
+                                                               args[0],                          /* hFile */
+                                                               args[1],                          /* ulInfoLevel */
+                                                               (PVOID)(uintptr_t)args[2],        /* pBuf */
+                                                                                     args[3]                           /* cbBuf */
+                                                           );
+                                                       }
+
+                                                       uint32_t os2_Dos32QueryHType(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosQueryHType(
+                                                               args[0],                          /* hFile */
+                                                               (PULONG)(uintptr_t)args[1],       /* pulHandleType */
+                                                                                    (PULONG)(uintptr_t)args[2]        /* pulFlagWord */
+                                                           );
+                                                       }
+
 
                                                        /* =========================================================================
                                                         * 16-BIT EMULATED CORES (NE Subsystem File Operations Marshalling)
