@@ -11,12 +11,15 @@
 
 #include "os2types.h"
 #include "wineos2_286cpu.h"
+#include "wineos2_386cpu.h"
 
 OS2_LDT_ENTRY* virtual_ldt = NULL;
+OS2_SYSCALL32_ENTRY* virtual_syscall32 = NULL;
 
-/* Define the function pointer type for the callgate registration routine */
-typedef uint16_t (CDECL *PFN_wineos2_register_callgate)(const char* mod_name, uint16_t ordinal, uint16_t param_bytes, void* thunk_ptr);
+typedef uint16_t (CDECL *PFN_wineos2_register_callgate)(const char* mod_name, uint16_t ordinal, const char* func_name, uint16_t param_bytes, void* thunk_ptr);
 typedef void* (CDECL *PFN_wineos2_get_ldt_ptr)(void);
+typedef void* (CDECL *PFN_wineos2_get_syscall32_ptr)(void);
+typedef uint32_t (CDECL *PFN_wineos2_register_syscall32)(const char* mod_name, uint32_t ordinal, const char* func_name, void* thunk_ptr);
 
 /* =========================================================================
  * 32-BIT NATIVE CORES (LX Subsystem - Raw Bootstrap Mock Layer)
@@ -111,17 +114,31 @@ uint16_t os2_Mou16GetPtrPos(CPU286_Context* ctx) {
 }
 
 /* =========================================================================
- * SUBSYSTEM INITIALIZATION - AUTONOMOUS BOOTSTRAP PIPELINE
+ * 32-BIT EMULATED CORES (LX Subsystem Marshalling)
  * ========================================================================= */
 
+uint32_t os2_Mou32GetNumButtons(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_MouGetNumButtons((PVOID)(uintptr_t)args[0], (HMOU)args[1]);
+}
+
+uint32_t os2_Mou32GetPtrPos(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_MouGetPtrPos((PVOID)(uintptr_t)args[0], (HMOU)args[1]);
+}
+
+/* =========================================================================
+ * SUBSYSTEM INITIALIZATION
+ * ========================================================================= */
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
         HMODULE hCore;
         PFN_wineos2_register_callgate pfnRegister;
         PFN_wineos2_get_ldt_ptr pfnGetLdt;
+        PFN_wineos2_get_syscall32_ptr pfnGetSyscall32;
+        PFN_wineos2_register_syscall32 pfnRegister32;
 
         DisableThreadLibraryCalls(hinstDLL);
-
         hCore = GetModuleHandleA(NULL);
         if (!hCore) return FALSE;
 
@@ -131,11 +148,21 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister = (PFN_wineos2_register_callgate)GetProcAddress(hCore, "wineos2_register_callgate");
         if (!pfnRegister) return FALSE;
 
-        /* Ordinal 4. Parameters: 1 Far Pointer (4 bytes) + 1 Handle (2 bytes) = 6 bytes */
-        pfnRegister("MOUCALLS", 7, 6, os2_Mou16GetPtrPos);
-        pfnRegister("MOUCALLS", 15, 6, os2_Mou16GetNumButtons);
+        pfnGetSyscall32 = (PFN_wineos2_get_syscall32_ptr)GetProcAddress(hCore, "wineos2_get_syscall32_ptr");
+        if (pfnGetSyscall32) virtual_syscall32 = (OS2_SYSCALL32_ENTRY*)pfnGetSyscall32();
 
-        printf("[Moucalls] Autonomous 16-bit Callgate registration completed via runtime linking.\n");
+        pfnRegister32 = (PFN_wineos2_register_syscall32)GetProcAddress(hCore, "wineos2_register_syscall32");
+        if (!pfnRegister32) return FALSE;
+
+        /* 16-bit NE Callgates (Official MOUCALLS Ordinals: #8 GetNumButtons, #19 GetPtrPos) */
+        pfnRegister("MOUCALLS", 8,  "MOUGETNUMBUTTONS", 6, os2_Mou16GetNumButtons);
+        pfnRegister("MOUCALLS", 19, "MOUGETPTRPOS",     6, os2_Mou16GetPtrPos);
+
+        /* 32-bit LX Syscalls */
+        pfnRegister32("MOUCALLS", 8,  "MOUGETNUMBUTTONS", os2_Mou32GetNumButtons);
+        pfnRegister32("MOUCALLS", 19, "MOUGETPTRPOS",     os2_Mou32GetPtrPos);
+
+        printf("[Moucalls] Autonomous 16/32-bit registration completed via runtime linking.\n");
         fflush(stdout);
     }
     return TRUE;
