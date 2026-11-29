@@ -1,1 +1,13 @@
-a
+MODULE    = msg.dll
+IMPORTLIB = msg
+
+IMPORTS   = ntdll
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	msg.c
+
+SOURCES = \
+	msg.c
+
