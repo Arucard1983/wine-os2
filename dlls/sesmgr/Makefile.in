@@ -1,1 +1,12 @@
-a
+MODULE    = sesmgr.dll
+IMPORTLIB = sesmgr
+
+IMPORTS   = ntdll
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	sesmgr.c
+
+SOURCES = \
+	sesmgr.c
