@@ -35,8 +35,81 @@ static BOOL read_wineos2_reg_string(const char* value_name, char* out_buf, DWORD
 }
 
 /* =========================================================================
+ * ENVIRONMENT, CODEPAGE & COUNTRY INFO (#226, #291, #323)
+ * ========================================================================= */
+
+#pragma pack(push, 1)
+typedef struct _COUNTRYCODE {
+    ULONG country;
+    ULONG codepage;
+} COUNTRYCODE, *PCOUNTRYCODE;
+
+typedef struct _COUNTRYINFO {
+    ULONG country;
+    ULONG codepage;
+    ULONG fsDateFmt;
+    CHAR  szCurrency[5];
+    CHAR  szThousandsSeparator[2];
+    CHAR  szDecimal[2];
+    CHAR  szDateSeparator[2];
+    CHAR  szTimeSeparator[2];
+    UCHAR fsCurrencyFmt;
+    UCHAR cDecimalPlace;
+    UCHAR fsTimeFmt;
+    USHORT abReserved1[2];
+    CHAR  szDataSeparator[2];
+    USHORT abReserved2[5];
+} COUNTRYINFO, *PCOUNTRYINFO;
+
+typedef struct _OS2_DATETIME {
+    UCHAR  hours;
+    UCHAR  minutes;
+    UCHAR  seconds;
+    UCHAR  hundredths;
+    UCHAR  day;
+    UCHAR  month;
+    USHORT year;
+    SHORT  timezone;
+    UCHAR  weekday;
+} OS2_DATETIME, *POS2_DATETIME;
+#pragma pack(pop)
+
+/* =========================================================================
  * 32-BIT NATIVE CORES (LX Subsystem Environment and System Info)
  * ========================================================================= */
+
+/* DosGetDateTime (#230) */
+APIRET CDECL os2_DosGetDateTime(PVOID pdt) {
+    if (!pdt) return 87; /* ERROR_INVALID_PARAMETER */
+        SYSTEMTIME st;
+    GetLocalTime(&st);
+
+    POS2_DATETIME dt = (POS2_DATETIME)pdt;
+    dt->hours      = (UCHAR)st.wHour;
+    dt->minutes    = (UCHAR)st.wMinute;
+    dt->seconds    = (UCHAR)st.wSecond;
+    dt->hundredths = (UCHAR)(st.wMilliseconds / 10);
+    dt->day        = (UCHAR)st.wDay;
+    dt->month      = (UCHAR)st.wMonth;
+    dt->year       = (USHORT)st.wYear;
+    dt->timezone   = 0; /* UTC / local */
+    dt->weekday    = (UCHAR)st.wDayOfWeek;
+
+    return NO_ERROR;
+}
+
+/* DosSetExceptionHandler (#354) */
+APIRET CDECL os2_DosSetExceptionHandler(PVOID pERegRec) {
+    return NO_ERROR;
+}
+
+/* DosUnsetExceptionHandler (#355) */
+APIRET CDECL os2_DosUnsetExceptionHandler(PVOID pERegRec) {
+    return NO_ERROR;
+}
+
+
+
 
 APIRET CDECL os2_DosGetVersion(PULONG pVersion) {
     HKEY hKey;
@@ -161,6 +234,100 @@ APIRET CDECL os2_DosGetInfoBlocks(POS2_TIB *pptib, POS2_PIB *pppib) {
     return NO_ERROR;
 }
 
+/* DosScanEnv (#226) - Core implementation */
+APIRET CDECL os2_DosScanEnv(PCSZ pszName, PSZ *ppszValue, POS2_PIB pib) {
+    if (!pszName || !ppszValue) return 87; /* ERROR_INVALID_PARAMETER */
+        *ppszValue = NULL;
+
+    if (!pib || !pib->pib_pchenv) {
+        return 203; /* ERROR_ENVVAR_NOT_FOUND */
+    }
+
+    size_t name_len = strlen((const char*)pszName);
+    char *env_ptr = (char*)pib->pib_pchenv;
+
+    while (*env_ptr != '\0') {
+        if (_strnicmp(env_ptr, (const char*)pszName, name_len) == 0 && env_ptr[name_len] == '=') {
+            *ppszValue = (PSZ)(env_ptr + name_len + 1);
+            return NO_ERROR;
+        }
+        env_ptr += strlen(env_ptr) + 1;
+    }
+
+    return 203; /* ERROR_ENVVAR_NOT_FOUND */
+}
+
+/* DosQueryCp (#323) */
+APIRET CDECL os2_DosQueryCp(ULONG cb, PULONG arCP, PULONG pcCP) {
+    if (!arCP || !pcCP || cb < sizeof(ULONG)) return 87;
+    arCP[0] = 850; /* CP 850 (Multilingual Latin 1) */
+    *pcCP = sizeof(ULONG);
+    return NO_ERROR;
+}
+
+/* DosQueryCtryInfo (#291) */
+APIRET CDECL os2_DosQueryCtryInfo(ULONG cb, PCOUNTRYCODE pcc, PCOUNTRYINFO pci, PULONG pcbActual) {
+    COUNTRYINFO info;
+    if (!pcc || !pci || !pcbActual) return 87;
+
+    memset(&info, 0, sizeof(info));
+    info.country  = (pcc->country == 0)  ? 351 : pcc->country;  /* 351 = Portugal (ou 1 = US) */
+    info.codepage = (pcc->codepage == 0) ? 850 : pcc->codepage;
+    info.fsDateFmt = 1; /* DD/MM/YYYY */
+    strcpy(info.szCurrency, "EUR");
+    strcpy(info.szThousandsSeparator, ".");
+    strcpy(info.szDecimal, ",");
+    strcpy(info.szDateSeparator, "/");
+    strcpy(info.szTimeSeparator, ":");
+    info.cDecimalPlace = 2;
+    info.fsTimeFmt = 1; /* 24-hour format */
+    strcpy(info.szDataSeparator, ";");
+
+    ULONG to_copy = (cb < sizeof(COUNTRYINFO)) ? cb : sizeof(COUNTRYINFO);
+    memcpy(pci, &info, to_copy);
+    *pcbActual = to_copy;
+    return NO_ERROR;
+}
+
+/* DosFlatToSel (#425) - Core implementation */
+ULONG CDECL os2_DosFlatToSel(ULONG ulFlatAddr) {
+    if (ulFlatAddr == 0) return 0;
+
+    uint16_t sel = 0;
+    uint16_t off = 0;
+
+    /* Search on virtual_ldt the 16-bit segment which contains the linear segment */
+    if (mode32to16((const void *)(uintptr_t)ulFlatAddr, &sel, &off)) {
+        /* Return the 16:16 pointer (Selector on higher 16 bits, Offset on lower 16 bits) */
+        return ((ULONG)sel << 16) | (ULONG)off;
+    }
+
+    return 0; /* Unmapped adress on virtual LDT */
+}
+
+/* DosSelToFlat (#426) - Core implementation */
+ULONG CDECL os2_DosSelToFlat(ULONG ulSelAddr) {
+    if (ulSelAddr == 0) return 0;
+
+    uint16_t sel = (uint16_t)(ulSelAddr >> 16);
+    uint16_t off = (uint16_t)(ulSelAddr & 0xFFFF);
+
+    /* Convert Selector:Offset using the virtual_ldt to linear 32-bit adress */
+    void *flat_ptr = mode16to32(sel, off);
+    if (!flat_ptr) {
+        return 0; /* Invalid selector, do not exist or out of bounds offset */
+    }
+
+    return (ULONG)(uintptr_t)flat_ptr;
+}
+
+/* DosSetSignalExceptionFocus (#382) */
+APIRET CDECL os2_DosSetSignalExceptionFocus(BOOL32 flag, PULONG pulTimes) {
+    if (pulTimes) *pulTimes = 1;
+    return NO_ERROR;
+}
+
+
 /* =========================================================================
  * 16-BIT EMULATED CORES (NE Subsystem Environment Marshalling)
  * ========================================================================= */
@@ -281,6 +448,76 @@ uint16_t os2_Dos16SetVec(CPU286_Context* ctx) {
         return 0; /* NO_ERROR */
 }
 
+/* Dos16ScanEnv (#152) - Pascal: (PSZ pszName, PSZ FAR *ppszValue) -> 8 bytes */
+uint16_t os2_Dos16ScanEnv(CPU286_Context* ctx) {
+    uint16_t name_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t name_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t val_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t val_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
+    const char* host_name = (const char*)mode16to32(name_sel, name_off);
+    uint32_t* host_val    = (uint32_t*)mode16to32(val_sel, val_off);
+    if (!host_name || !host_val) return 87;
+
+    *host_val = 0;
+    return 203; /* ERROR_ENVVAR_NOT_FOUND */
+}
+
+/* Dos16GetCp (#130) - Pascal: (USHORT cb, PUSHORT arCP, PUSHORT pcCP) -> 10 bytes */
+uint16_t os2_Dos16GetCp(CPU286_Context* ctx) {
+    uint16_t cb      = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t ar_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t ar_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t pc_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t pc_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
+    uint16_t* host_ar = (uint16_t*)mode16to32(ar_sel, ar_off);
+    uint16_t* host_pc = (uint16_t*)mode16to32(pc_sel, pc_off);
+    if (!host_ar || !host_pc || cb < 2) return 87;
+
+    host_ar[0] = 850;
+    *host_pc = 2;
+    return NO_ERROR;
+}
+
+/* Dos16FlatToSel (#423) - Pascal: (ULONG ulFlatAddr) -> 4 bytes on stack, returns DX:AX (Sel:Off) */
+uint16_t os2_Dos16FlatToSel(CPU286_Context* ctx) {
+    uint16_t* stack_args = (uint16_t*)mode16to32(ctx->ss, ctx->sp);
+    if (!stack_args) {
+        ctx->dx = 0;
+        return 0;
+    }
+
+    /* On Little-Endian (x86), DWORD from stack had the lower bound on [SP+0] and higher on [SP+2] */
+    uint32_t flat_addr = ((uint32_t)stack_args[1] << 16) | (uint32_t)stack_args[0];
+
+    ULONG sel_off = os2_DosFlatToSel(flat_addr);
+
+    /* Higher part (Selector) goes to DX; lower part (Offset) returns to AX */
+    ctx->dx = (uint16_t)(sel_off >> 16);
+    return (uint16_t)(sel_off & 0xFFFF);
+}
+
+/* Dos16SelToFlat (#424) - Pascal: (PVOID16 pSelAddr) -> 4 bytes on stack, returns DX:AX (Flat32) */
+uint16_t os2_Dos16SelToFlat(CPU286_Context* ctx) {
+    uint16_t* stack_args = (uint16_t*)mode16to32(ctx->ss, ctx->sp);
+    if (!stack_args) {
+        ctx->dx = 0;
+        return 0;
+    }
+
+    /* On 16:16 stack (FAR pointer): Offset is on [SP+0] and Selector is at [SP+2] */
+    uint32_t sel_addr = ((uint32_t)stack_args[1] << 16) | (uint32_t)stack_args[0];
+
+    ULONG flat_addr = os2_DosSelToFlat(sel_addr);
+
+    /* Higher part (bits 31..16) goes to DX; lower part (bits 15..0) returns to AX */
+    ctx->dx = (uint16_t)(flat_addr >> 16);
+    return (uint16_t)(flat_addr & 0xFFFF);
+}
+
+
+
 /* =========================================================================
  * 32-BIT EMULATED CORES (LX Subsystem Environment Marshalling)
  * ========================================================================= */
@@ -325,5 +562,63 @@ uint32_t os2_Dos32GetInfoBlocks(CPU386_STATE *cpu) {
     if (pptib) *pptib = cpu->tib;
     if (pppib) *pppib = cpu->pib;
     return NO_ERROR;
+}
+
+uint32_t os2_Dos32GetDateTime(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosGetDateTime((PVOID)(uintptr_t)args[0]);
+}
+
+
+/* =========================================================================
+ * 32-BIT EMULATED CORES (LX Subsystem System, Exceptions & Flat/Sel)
+ * ========================================================================= */
+
+uint32_t os2_Dos32ScanEnv(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosScanEnv((PCSZ)(uintptr_t)args[0], (PSZ *)(uintptr_t)args[1], cpu->pib);
+}
+
+uint32_t os2_Dos32QueryCp(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosQueryCp(args[0], (PULONG)(uintptr_t)args[1], (PULONG)(uintptr_t)args[2]);
+}
+
+uint32_t os2_Dos32QueryCtryInfo(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosQueryCtryInfo(
+        args[0],
+        (PCOUNTRYCODE)(uintptr_t)args[1],
+                                (PCOUNTRYINFO)(uintptr_t)args[2],
+                                (PULONG)(uintptr_t)args[3]
+    );
+}
+
+/* DosSetExceptionHandler (#254), DosUnsetExceptionHandler (#255), DosSetSignalExceptionFocus (#382) */
+uint32_t os2_Dos32SetExceptionHandler(CPU386_STATE *cpu) {
+    return NO_ERROR;
+}
+
+uint32_t os2_Dos32UnsetExceptionHandler(CPU386_STATE *cpu) {
+    return NO_ERROR;
+}
+
+uint32_t os2_Dos32SetSignalExceptionFocus(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    PULONG pulTimes = (PULONG)(uintptr_t)args[1];
+    if (pulTimes) *pulTimes = 1;
+    return NO_ERROR;
+}
+
+/* Dos32FlatToSel (#425) */
+uint32_t os2_Dos32FlatToSel(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosFlatToSel(args[0]);
+}
+
+/* Dos32SelToFlat (#426) */
+uint32_t os2_Dos32SelToFlat(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosSelToFlat(args[0]);
 }
 

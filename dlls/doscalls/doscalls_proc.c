@@ -81,7 +81,15 @@ APIRET CDECL os2_DosExecPgm(char* pObjname, ULONG cbObjname, ULONG execFlags,
     }
 
     return 2; /* ERROR_FILE_NOT_FOUND */
-                            }
+}
+
+/* DosQueryAppType (#323) */
+APIRET CDECL os2_DosQueryAppType(const char* pszName, PULONG pFlags) {
+    if (!pszName || !pFlags) return 87; /* ERROR_INVALID_PARAMETER */
+        /* 0x0002 = FAPPTYP_WINDOWCOMPAT (pode correr numa janela VIO) */
+        *pFlags = 0x0002;
+    return NO_ERROR;
+}
 
 /* ========================================================================
  * 16-BIT EMULATED CORES (NE Subsystem Process Marshalling)
@@ -143,5 +151,13 @@ uint32_t os2_Dos32ExecPgm(CPU386_STATE *cpu) {
                           (const char *)(uintptr_t)args[4], /* pEnv */
                           (PVOID)(uintptr_t)args[5],        /* pResult */
                           (const char *)(uintptr_t)args[6]  /* pPgmname */
+    );
+}
+
+uint32_t os2_Dos32QueryAppType(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosQueryAppType(
+        (const char *)(uintptr_t)args, /* pszName */
+                               (PULONG)(uintptr_t)args       /* pFlags */
     );
 }

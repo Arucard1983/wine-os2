@@ -100,30 +100,25 @@ static void os2_unregister_thread_by_tid(ULONG tid) {
  * 32-BIT THREAD TRAMPOLINE & EMULATOR EXECUTION (LX / 386)
  * ========================================================================= */
 static void WINAPI os2_nt_thread_trampoline_386(LPVOID lpParam) {
+    cpu386_ensure_veh_installed();
+
     OS2_THREAD_START_CTX *in_ctx = (OS2_THREAD_START_CTX *)lpParam;
     OS2_THREAD_START_CTX local_ctx = *in_ctx;
     free(in_ctx);
 
     CPU386_STATE cpu;
     cpu386_init_thread_context(&cpu, &local_ctx);
+    tls_current_cpu386 = &cpu;
 
-    int rc = cpu386_run(&cpu);
+    /* Start native x86-32 execution using NtContinue (like the main thread) */
+    cpu386_enter_native(&cpu);
 
-    bool exit_proc = cpu.exit_process;
-    PVOID stack_base = (PVOID)(uintptr_t)(local_ctx.stack_top - local_ctx.stack_size);
-    SIZE_T region_size = 0;
-
+    /* Cleaning Fallback if returns */
     os2_tib_destroy(cpu.tib);
-    NtFreeVirtualMemory(GetCurrentProcess(), &stack_base, &region_size, MEM_RELEASE);
     os2_unregister_thread_by_tid(local_ctx.tid);
-
-    if (exit_proc) {
-        NtTerminateProcess(GetCurrentProcess(), (NTSTATUS)rc);
-    }
-
-    RtlExitUserThread((NTSTATUS)rc);
-    return (DWORD)rc;
+    RtlExitUserThread(0);
 }
+
 
 /* =========================================================================
  * 32-BIT OS/2 THREAD APIs (LX Subsystem)

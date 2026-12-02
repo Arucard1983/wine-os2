@@ -57,6 +57,38 @@ static BOOL resolve_os2_path_via_wine(const char* os2_path, POBJECT_ATTRIBUTES p
     return TRUE;
 }
 
+/* Auxiliary functions for time conversions */
+static void os2_filetime_to_dos(const FILETIME *ft, PFDATE fdate, PFTIME ftime) {
+    FILETIME local_ft;
+    SYSTEMTIME st;
+    FileTimeToLocalFileTime(ft, &local_ft);
+    FileTimeToSystemTime(&local_ft, &st);
+
+    fdate->day   = st.wDay;
+    fdate->month = st.wMonth;
+    fdate->year  = (st.wYear >= 1980) ? (st.wYear - 1980) : 0;
+
+    ftime->twosecs = st.wSecond / 2;
+    ftime->minutes = st.wMinute;
+    ftime->hours   = st.wHour;
+}
+
+static void os2_dos_to_filetime(FDATE fdate, FTIME ftime, FILETIME *ft) {
+    SYSTEMTIME st = { 0 };
+    FILETIME local_ft;
+
+    st.wYear   = fdate.year + 1980;
+    st.wMonth  = fdate.month ? fdate.month : 1;
+    st.wDay    = fdate.day ? fdate.day : 1;
+    st.wHour   = ftime.hours;
+    st.wMinute = ftime.minutes;
+    st.wSecond = ftime.twosecs * 2;
+
+    if (SystemTimeToFileTime(&st, &local_ft)) {
+        LocalFileTimeToFileTime(&local_ft, ft);
+    }
+}
+
 /* =========================================================================
  * MAIN OS/2 API
  * ========================================================================= */
@@ -392,6 +424,113 @@ APIRET CDECL os2_DosOpen(const char* pszFileName, PULONG phFile, PULONG pulActio
                                                          return 6;
                                                        }
 
+/* DosSetPathInfo (#219) */
+APIRET CDECL os2_DosSetPathInfo(const char* pszPathName, ULONG ulInfoLevel,
+                                PVOID pInfoBuf, ULONG cbInfoBuf, ULONG flOptions) {
+    if (!pszPathName || !pInfoBuf) return 87; /* ERROR_INVALID_PARAMETER */
+    if (ulInfoLevel != 1) return 124;         /* ERROR_INVALID_LEVEL (FIL_STANDARD) */
+        if (cbInfoBuf < sizeof(FILESTATUS3)) return 111; /* ERROR_BUFFER_OVERFLOW */
+
+            PFILESTATUS3 fs = (PFILESTATUS3)pInfoBuf;
+
+    if (!SetFileAttributesA(pszPathName, fs->attrFile & 0x37)) {
+        DWORD err = GetLastError();
+        if (err == ERROR_PATH_NOT_FOUND) return 3;
+        if (err == ERROR_ACCESS_DENIED)  return 5;
+        return 2; /* ERROR_FILE_NOT_FOUND */
+    }
+
+    HANDLE hFile = CreateFileA(pszPathName, FILE_WRITE_ATTRIBUTES,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (hFile != INVALID_HANDLE_VALUE) {
+        FILETIME ftCreate = {0}, ftAccess = {0}, ftWrite = {0};
+        os2_dos_to_filetime(fs->fdateCreation,   fs->ftimeCreation,   &ftCreate);
+        os2_dos_to_filetime(fs->fdateLastAccess, fs->ftimeLastAccess, &ftAccess);
+        os2_dos_to_filetime(fs->fdateLastWrite,  fs->ftimeLastWrite,  &ftWrite);
+
+        SetFileTime(hFile,
+                    (ftCreate.dwLowDateTime || ftCreate.dwHighDateTime) ? &ftCreate : NULL,
+                    (ftAccess.dwLowDateTime || ftAccess.dwHighDateTime) ? &ftAccess : NULL,
+                    (ftWrite.dwLowDateTime  || ftWrite.dwHighDateTime)  ? &ftWrite  : NULL);
+        CloseHandle(hFile);
+    }
+
+    return NO_ERROR;
+}
+
+/* DosQueryPathInfo (#223) */
+APIRET CDECL os2_DosQueryPathInfo(const char* pszPathName, ULONG ulInfoLevel,
+                                  PVOID pInfoBuf, ULONG cbInfoBuf) {
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+
+    if (!pszPathName || !pInfoBuf) return 87; /* ERROR_INVALID_PARAMETER */
+    if (ulInfoLevel != 1) return 124;         /* ERROR_INVALID_LEVEL (FIL_STANDARD) */
+    if (cbInfoBuf < sizeof(FILESTATUS3)) return 111; /* ERROR_BUFFER_OVERFLOW */
+
+
+    if (!GetFileAttributesExA(pszPathName, GetFileExInfoStandard, &fad)) {
+        DWORD err = GetLastError();
+        if (err == ERROR_PATH_NOT_FOUND) return 3;
+        return 2; /* ERROR_FILE_NOT_FOUND */
+    }
+
+    PFILESTATUS3 fs = (PFILESTATUS3)pInfoBuf;
+    memset(fs, 0, sizeof(PFILESTATUS3));
+
+    os2_filetime_to_dos(&fad.ftCreationTime,   &fs->fdateCreation,   &fs->ftimeCreation);
+    os2_filetime_to_dos(&fad.ftLastAccessTime, &fs->fdateLastAccess, &fs->ftimeLastAccess);
+    os2_filetime_to_dos(&fad.ftLastWriteTime,  &fs->fdateLastWrite,  &fs->ftimeLastWrite);
+
+    fs->cbFile      = fad.nFileSizeLow;
+    fs->cbFileAlloc = (fad.nFileSizeLow + 4095) & ~4095U;
+    fs->attrFile    = fad.dwFileAttributes & 0x37;
+
+    return NO_ERROR;
+}
+
+/* DosFindClose (#263) */
+APIRET CDECL os2_DosFindClose(ULONG hDir) {
+    if (!hDir || hDir == 0xFFFFFFFFU) return 6; /* ERROR_INVALID_HANDLE */
+        NTSTATUS status = NtClose((HANDLE)(uintptr_t)hDir);
+    return (status == STATUS_SUCCESS) ? NO_ERROR : 6;
+}
+
+/* DosResetBuffer (#254) */
+APIRET CDECL os2_DosResetBuffer(ULONG hFile) {
+    if (hFile <= 2) return NO_ERROR;
+    IO_STATUS_BLOCK io_status;
+    NTSTATUS status = NtFlushBuffersFile((HANDLE)(uintptr_t)hFile, &io_status);
+    return (status == STATUS_SUCCESS) ? NO_ERROR : 6;
+}
+
+/* DosCopy (#258) */
+APIRET CDECL os2_DosCopy(const char* pszOld, const char* pszNew, ULONG option) {
+    if (!pszOld || !pszNew) return 87; /* ERROR_INVALID_PARAMETER */
+        /* Bit 0 (DCPY_EXISTING = 1): 1 = sobrescrever, 0 = falhar se existir */
+        BOOL fail_if_exists = (option & 0x01) ? FALSE : TRUE;
+    if (!CopyFileA(pszOld, pszNew, fail_if_exists)) {
+        DWORD err = GetLastError();
+        if (err == ERROR_FILE_EXISTS || err == ERROR_ALREADY_EXISTS) return 80;
+        if (err == ERROR_ACCESS_DENIED) return 5;
+        return 2; /* ERROR_FILE_NOT_FOUND */
+    }
+    return NO_ERROR;
+}
+
+/* DosMove (#271) */
+APIRET CDECL os2_DosMove(const char* pszOld, const char* pszNew) {
+    if (!pszOld || !pszNew) return 87; /* ERROR_INVALID_PARAMETER */
+        if (!MoveFileA(pszOld, pszNew)) {
+            DWORD err = GetLastError();
+            if (err == ERROR_ALREADY_EXISTS) return 5;
+            return 2; /* ERROR_FILE_NOT_FOUND */
+        }
+        return NO_ERROR;
+}
+
+
+
                                                        /* =========================================================================
                                                         * 32-BIT EMULATED CORES (LX Subsystem File Operations Marshalling)
                                                         * ========================================================================= */
@@ -502,6 +641,54 @@ APIRET CDECL os2_DosOpen(const char* pszFileName, PULONG phFile, PULONG pulActio
                                                                args[0],                          /* hFile */
                                                                (PULONG)(uintptr_t)args[1],       /* pulHandleType */
                                                                                     (PULONG)(uintptr_t)args[2]        /* pulFlagWord */
+                                                           );
+                                                       }
+
+                                                       uint32_t os2_Dos32SetPathInfo(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosSetPathInfo(
+                                                               (const char *)(uintptr_t)args[0], /* pszPathName */
+                                                                                     args[1],                          /* ulInfoLevel */
+                                                                                     (PVOID)(uintptr_t)args[2],        /* pInfoBuf */
+                                                                                     args[3],                          /* cbInfoBuf */
+                                                                                     args[4]                           /* flOptions */
+                                                           );
+                                                       }
+
+                                                       uint32_t os2_Dos32QueryPathInfo(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosQueryPathInfo(
+                                                               (const char *)(uintptr_t)args[0], /* pszPathName */
+                                                                                       args[1],                          /* ulInfoLevel */
+                                                                                       (PVOID)(uintptr_t)args[2],        /* pInfoBuf */
+                                                                                       args[3]                           /* cbInfoBuf */
+                                                           );
+                                                       }
+
+                                                       uint32_t os2_Dos32FindClose(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosFindClose(args[0]);
+                                                       }
+
+                                                       uint32_t os2_Dos32ResetBuffer(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosResetBuffer(args[0]);
+                                                       }
+
+                                                       uint32_t os2_Dos32Copy(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosCopy(
+                                                               (const char *)(uintptr_t)args[0], /* pszOld */
+                                                                              (const char *)(uintptr_t)args[1], /* pszNew */
+                                                                              args[2]                           /* option */
+                                                           );
+                                                       }
+
+                                                       uint32_t os2_Dos32Move(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosMove(
+                                                               (const char *)(uintptr_t)args[0], /* pszOld */
+                                                                              (const char *)(uintptr_t)args[1]  /* pszNew */
                                                            );
                                                        }
 

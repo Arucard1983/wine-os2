@@ -50,6 +50,62 @@ extern APIRET CDECL os2_DosQuerySysInfo(ULONG iStart, ULONG iLast, PVOID pData, 
 extern APIRET CDECL os2_DosSetVec(ULONG vecNum, PVOID pHandler, PVOID pPrevHandler);
 extern APIRET CDECL os2_DosGetMachineMode(PBYTE pMode);
 
+extern APIRET CDECL os2_DosCreateEventSem(PCSZ pszName, PULONG phev, ULONG flAttr, BOOL32 fState);
+extern APIRET CDECL os2_DosOpenEventSem(PCSZ pszName, PULONG phev);
+extern APIRET CDECL os2_DosCloseEventSem(ULONG hev);
+extern APIRET CDECL os2_DosResetEventSem(ULONG hev, PULONG pulPostCt);
+extern APIRET CDECL os2_DosPostEventSem(ULONG hev);
+extern APIRET CDECL os2_DosWaitEventSem(ULONG hev, ULONG ulTimeout);
+extern APIRET CDECL os2_DosQueryEventSem(ULONG hev, PULONG pulPostCt);
+
+extern APIRET CDECL os2_DosCreateMutexSem(PCSZ pszName, PULONG phmtx, ULONG flAttr, BOOL32 fState);
+extern APIRET CDECL os2_DosOpenMutexSem(PCSZ pszName, PULONG phmtx);
+extern APIRET CDECL os2_DosCloseMutexSem(ULONG hmtx);
+extern APIRET CDECL os2_DosRequestMutexSem(ULONG hmtx, ULONG ulTimeout);
+extern APIRET CDECL os2_DosReleaseMutexSem(ULONG hmtx);
+extern APIRET CDECL os2_DosQueryMutexSem(ULONG hmtx, PULONG ppid, PULONG ptid, PULONG pulCount);
+
+extern APIRET CDECL os2_DosCreateMuxWaitSem(PCSZ pszName, PULONG phmux, ULONG cSemRec, PVOID pSemRec, ULONG flAttr);
+extern APIRET CDECL os2_DosCloseMuxWaitSem(ULONG hmux);
+extern APIRET CDECL os2_DosWaitMuxWaitSem(ULONG hmux, ULONG ulTimeout, PULONG pulUser);
+extern APIRET CDECL os2_DosAddMuxWaitSem(ULONG hmux, PVOID pSemRec);
+extern APIRET CDECL os2_DosDeleteMuxWaitSem(ULONG hmux, ULONG hsem);
+
+extern APIRET CDECL os2_DosQueryCurrentDisk(PULONG pdisknum, PULONG plogical);
+extern APIRET CDECL os2_DosSetDefaultDisk(ULONG disknum);
+extern APIRET CDECL os2_DosSetCurrentDir(const char* pszDir);
+extern APIRET CDECL os2_DosQueryCurrentDir(ULONG disknum, PBYTE pBuf, PULONG pcbBuf);
+extern APIRET CDECL os2_DosDevConfig(PVOID pDevInfo, ULONG item);
+extern APIRET CDECL os2_DosQueryVerify(PBOOL32 pfVerify);
+extern APIRET CDECL os2_DosScanEnv(PCSZ pszName, PSZ *ppszValue, POS2_PIB pib);
+extern APIRET CDECL os2_DosQueryCp(ULONG cb, PULONG arCP, PULONG pcCP);
+extern APIRET CDECL os2_DosQueryCtryInfo(ULONG cb, PVOID pcc, PVOID pci, PULONG pcbActual);
+extern ULONG CDECL os2_DosFlatToSel(ULONG ulFlatAddr);
+extern ULONG CDECL os2_DosSelToFlat(ULONG ulFlatAddr);
+
+/* File & Directory Core Prototypes */
+extern APIRET CDECL os2_DosSetPathInfo(const char* pszPathName, ULONG ulInfoLevel,
+                                       PVOID pInfoBuf, ULONG cbInfoBuf, ULONG flOptions);
+extern APIRET CDECL os2_DosQueryPathInfo(const char* pszPathName, ULONG ulInfoLevel,
+                                         PVOID pInfoBuf, ULONG cbInfoBuf);
+extern APIRET CDECL os2_DosDeleteDir(const char* pszDir);
+extern APIRET CDECL os2_DosCreateDir(const char* pszDirName, PVOID peaop2);
+extern APIRET CDECL os2_DosResetBuffer(ULONG hFile);
+extern APIRET CDECL os2_DosCopy(const char* pszOld, const char* pszNew, ULONG option);
+extern APIRET CDECL os2_DosFindClose(ULONG hDir);
+extern APIRET CDECL os2_DosMove(const char* pszOld, const char* pszNew);
+
+/* System, Process & Semaphore Core Prototypes */
+extern APIRET CDECL os2_DosGetDateTime(PVOID pdt);
+extern APIRET CDECL os2_DosQueryAppType(const char* pszName, PULONG pFlags);
+extern APIRET CDECL os2_DosOpenMuxWaitSem(PCSZ pszName, PULONG phmux);
+extern APIRET CDECL os2_DosQueryMuxWaitSem(ULONG hmux, PULONG pcSemRec, PSEMRECORD pSemRec, PULONG pflAttr);
+extern APIRET CDECL os2_DosSetExceptionHandler(PVOID pERegRec);
+extern APIRET CDECL os2_DosUnsetExceptionHandler(PVOID pERegRec);
+extern APIRET CDECL os2_DosSetSignalExceptionFocus(BOOL32 flag, PULONG pulTimes);
+
+
+
 /* =========================================================================
  * EXTERNAL LINKS TO 16-BIT EMULATED HANDLERS (NE Subsystem)
  * ========================================================================= */
@@ -76,6 +132,20 @@ extern uint16_t os2_Dos16CreateThread(CPU286_Context* ctx);
 extern uint16_t os2_Dos16SuspendThread(CPU286_Context* ctx);
 extern uint16_t os2_Dos16ResumeThread(CPU286_Context* ctx);
 extern uint16_t os2_Dos16Sleep(CPU286_Context* ctx);
+extern uint16_t os2_Dos16SemSet(CPU286_Context* ctx);
+extern uint16_t os2_Dos16SemClear(CPU286_Context* ctx);
+extern uint16_t os2_Dos16SemWait(CPU286_Context* ctx);
+extern uint16_t os2_Dos16SemSetWait(CPU286_Context* ctx);
+extern uint16_t os2_Dos16SemRequest(CPU286_Context* ctx);
+extern uint16_t os2_Dos16DevConfig(CPU286_Context* ctx);
+extern uint16_t os2_Dos16ChDir(CPU286_Context* ctx);
+extern uint16_t os2_Dos16QCurDisk(CPU286_Context* ctx);
+extern uint16_t os2_Dos16QCurDir(CPU286_Context* ctx);
+extern uint16_t os2_Dos16SelectDisk(CPU286_Context* ctx);
+extern uint16_t os2_Dos16GetCp(CPU286_Context* ctx);
+extern uint16_t os2_Dos16ScanEnv(CPU286_Context* ctx);
+extern uint16_t os2_Dos16FlatToSel(CPU286_Context* ctx);
+extern uint16_t os2_Dos16SelToFlat(CPU286_Context* ctx);
 
 /* =========================================================================
  * EXTERNAL LINKS TO 32-BIT EMULATED HANDLERS (LX Subsystem)
@@ -109,6 +179,58 @@ extern uint32_t os2_Dos32SuspendThread(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32ResumeThread(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32Sleep(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32KillThread(CPU386_STATE *cpu);
+
+extern uint32_t os2_Dos32CreateEventSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32OpenEventSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32CloseEventSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32ResetEventSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32PostEventSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32WaitEventSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryEventSem(CPU386_STATE *cpu);
+
+extern uint32_t os2_Dos32CreateMutexSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32OpenMutexSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32CloseMutexSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32RequestMutexSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32ReleaseMutexSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryMutexSem(CPU386_STATE *cpu);
+
+extern uint32_t os2_Dos32CreateMuxWaitSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32CloseMuxWaitSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32WaitMuxWaitSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32AddMuxWaitSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32DeleteMuxWaitSem(CPU386_STATE *cpu);
+
+extern uint32_t os2_Dos32QueryCurrentDisk(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SetDefaultDisk(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SetCurrentDir(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryCurrentDir(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32DevConfig(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryVerify(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32ScanEnv(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryCp(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryCtryInfo(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SetExceptionHandler(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32UnsetExceptionHandler(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SetSignalExceptionFocus(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32FlatToSel(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SelToFlat(CPU386_STATE *cpu);
+
+extern uint32_t os2_Dos32SetPathInfo(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryPathInfo(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32DeleteDir(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32GetDateTime(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32ResetBuffer(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32Copy(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32FindClose(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32CreateDir(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32Move(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryCp(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryAppType(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32OpenMuxWaitSem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryMuxWaitSem(CPU386_STATE *cpu);
+
+
 
 
 /* Helper to map standard OS/2 console handles to NT native handles */
@@ -286,9 +408,12 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
 
         /* Ordinal & Name execution callback registration table for DOSCALLS 16-bits */
         pfnRegister("DOSCALLS", 5,   "DOSEXIT",           4,  os2_Dos16Exit);
+        pfnRegister("DOSCALLS", 20,  "DOSSEMSETWAIT",     8,  os2_Dos16SemSetWait);
         pfnRegister("DOSCALLS", 34,  "DOSALLOCSEG",       8,  os2_Dos16Allocseg);
         pfnRegister("DOSCALLS", 38,  "DOSREALLOCSEG",     4,  os2_Dos16ReAllocseg);
         pfnRegister("DOSCALLS", 49,  "DOSGETMACHINEMODE", 4,  os2_Dos16GetMachineMode);
+        pfnRegister("DOSCALLS", 52,  "DOSDEVCONFIG",      6,  os2_Dos16DevConfig);
+        pfnRegister("DOSCALLS", 57,  "DOSCHDIR",          8,  os2_Dos16ChDir);
         pfnRegister("DOSCALLS", 58,  "DOSCHGFILEPTR",     12, os2_Dos16ChgFilePtr);
         pfnRegister("DOSCALLS", 59,  "DOSCLOSE",          2,  os2_Dos16Close);
         pfnRegister("DOSCALLS", 60,  "DOSDELETE",         6,  os2_Dos16Delete);
@@ -296,6 +421,8 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("DOSCALLS", 65,  "DOSFINDNEXT",       12, os2_Dos16FindNext);
         pfnRegister("DOSCALLS", 68,  "DOSNEWSIZE",        6,  os2_Dos16NewSize);
         pfnRegister("DOSCALLS", 70,  "DOSOPEN",           24, os2_Dos16Open);
+        pfnRegister("DOSCALLS", 71,  "DOSQCURDISK",       8,  os2_Dos16QCurDisk);
+        pfnRegister("DOSCALLS", 72,  "DOSQCURDIR",        10, os2_Dos16QCurDir);
         pfnRegister("DOSCALLS", 74,  "DOSQFHANDSTATE",    6,  os2_Dos16QFHandState);
         pfnRegister("DOSCALLS", 75,  "DOSQFILEMODE",      6,  os2_Dos16QFileMode);
         pfnRegister("DOSCALLS", 77,  "DOSQHANDTYPE",      10, os2_Dos16QHandType);
@@ -303,42 +430,96 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("DOSCALLS", 84,  "DOSSETFILEMODE",    8,  os2_Dos16SetFileMode);
         pfnRegister("DOSCALLS", 89,  "DOSSETVEC",         10, os2_Dos16SetVec);
         pfnRegister("DOSCALLS", 92,  "DOSGETVERSION",     4,  os2_Dos16GetVersion);
+        pfnRegister("DOSCALLS", 96,  "DOSSELECTDISK",     2,  os2_Dos16SelectDisk);
+        pfnRegister("DOSCALLS", 130, "DOSGETCP",          10, os2_Dos16GetCp);
         pfnRegister("DOSCALLS", 137, "DOSREAD",           12, os2_Dos16Read);
         pfnRegister("DOSCALLS", 138, "DOSWRITE",          12, os2_Dos16Write);
+        pfnRegister("DOSCALLS", 140, "DOSSEMREQUEST",     8,  os2_Dos16SemRequest);
+        pfnRegister("DOSCALLS", 141, "DOSSEMCLEAR",       4,  os2_Dos16SemClear);
+        pfnRegister("DOSCALLS", 142, "DOSSEMWAIT",        8,  os2_Dos16SemWait);
+        pfnRegister("DOSCALLS", 143, "DOSSEMSET",         4,  os2_Dos16SemSet);
         pfnRegister("DOSCALLS", 144, "DOSEXECPGM",        20, os2_Dos16ExecPgm);
         pfnRegister("DOSCALLS", 145, "DOSCREATETHREAD",   12, os2_Dos16CreateThread);
         pfnRegister("DOSCALLS", 151, "DOSSEARCHPATH",     16, os2_Dos16SearchPath);
+        pfnRegister("DOSCALLS", 152, "DOSSCANENV",        8,  os2_Dos16ScanEnv);
+        pfnRegister("DOSCALLS", 423, "DOSFLATTOSEL",      4,  os2_Dos16FlatToSel);
+        pfnRegister("DOSCALLS", 424, "DOSSELTOFLAT",      4,  os2_Dos16SelToFlat);
 
         /* Ordinal & Name execution callback registration table for DOSCALLS 32-bits */
-        pfnRegister32("DOSCALLS", 49,  "DOSGETMACHINEMODE", os2_Dos32GetMachineMode);
-        pfnRegister32("DOSCALLS", 75,  "DOSQUERYFILEMODE",  os2_Dos32QueryFileMode);
-        pfnRegister32("DOSCALLS", 84,  "DOSSETFILEMODE",    os2_Dos32SetFileMode);
-        pfnRegister32("DOSCALLS", 89,  "DOSSETVEC",         os2_Dos32SetVec);
-        pfnRegister32("DOSCALLS", 92,  "DOSGETVERSION",     os2_Dos32GetVersion);
-        pfnRegister32("DOSCALLS", 111, "DOSKILLTHREAD",     os2_Dos32KillThread);
-        pfnRegister32("DOSCALLS", 218, "DOSSETFILEINFO",    os2_Dos32SetFileInfo);
-        pfnRegister32("DOSCALLS", 224, "DOSQUERYHTYPE",     os2_Dos32QueryHType);
-        pfnRegister32("DOSCALLS", 228, "DOSSEARCHPATH",     os2_Dos32SearchPath);
-        pfnRegister32("DOSCALLS", 229, "DOSSLEEP",          os2_Dos32Sleep);
-        pfnRegister32("DOSCALLS", 234, "DOSEXIT",           os2_Dos32Exit);
-        pfnRegister32("DOSCALLS", 237, "DOSRESUMETHREAD",   os2_Dos32ResumeThread);
-        pfnRegister32("DOSCALLS", 238, "DOSSUSPENDTHREAD",  os2_Dos32SuspendThread);
-        pfnRegister32("DOSCALLS", 256, "DOSSETFILEPTR",     os2_Dos32SetFilePtr);
-        pfnRegister32("DOSCALLS", 257, "DOSCLOSE",          os2_Dos32Close);
-        pfnRegister32("DOSCALLS", 259, "DOSDELETE",         os2_Dos32Delete);
-        pfnRegister32("DOSCALLS", 264, "DOSFINDFIRST",      os2_Dos32FindFirst);
-        pfnRegister32("DOSCALLS", 265, "DOSFINDNEXT",       os2_Dos32FindNext);
-        pfnRegister32("DOSCALLS", 272, "DOSSETFILESIZE",    os2_Dos32SetFileSize);
-        pfnRegister32("DOSCALLS", 273, "DOSOPEN",           os2_Dos32Open);
-        pfnRegister32("DOSCALLS", 279, "DOSQUERYFILEINFO",  os2_Dos32QueryFileInfo);
-        pfnRegister32("DOSCALLS", 281, "DOSREAD",           os2_Dos32Read);
-        pfnRegister32("DOSCALLS", 282, "DOSWRITE",          os2_Dos32Write);
-        pfnRegister32("DOSCALLS", 283, "DOSEXECPGM",        os2_Dos32ExecPgm);
-        pfnRegister32("DOSCALLS", 299, "DOSALLOCMEM",       os2_Dos32AllocMem);
-        pfnRegister32("DOSCALLS", 304, "DOSFREEMEM",        os2_Dos32FreeMem);
-        pfnRegister32("DOSCALLS", 311, "DOSCREATETHREAD",   os2_Dos32CreateThread);
-        pfnRegister32("DOSCALLS", 312, "DOSGETINFOBLOCKS",  os2_Dos32GetInfoBlocks);
-        pfnRegister32("DOSCALLS", 348, "DOSQUERYSYSINFO",   os2_Dos32QuerySysInfo);
+        pfnRegister32("DOSCALLS", 49,  "DOSGETMACHINEMODE",          os2_Dos32GetMachineMode);
+        pfnRegister32("DOSCALLS", 75,  "DOSQUERYFILEMODE",           os2_Dos32QueryFileMode);
+        pfnRegister32("DOSCALLS", 84,  "DOSSETFILEMODE",             os2_Dos32SetFileMode);
+        pfnRegister32("DOSCALLS", 89,  "DOSSETVEC",                  os2_Dos32SetVec);
+        pfnRegister32("DOSCALLS", 92,  "DOSGETVERSION",              os2_Dos32GetVersion);
+        pfnRegister32("DOSCALLS", 111, "DOSKILLTHREAD",              os2_Dos32KillThread);
+        pfnRegister32("DOSCALLS", 218, "DOSSETFILEINFO",             os2_Dos32SetFileInfo);
+        pfnRegister32("DOSCALLS", 219, "DOSSETPATHINFO",             os2_Dos32SetPathInfo);
+        pfnRegister32("DOSCALLS", 220, "DOSSETDEFAULTDISK",          os2_Dos32SetDefaultDisk);
+        pfnRegister32("DOSCALLS", 223, "DOSQUERYPATHINFO",           os2_Dos32QueryPathInfo);
+        pfnRegister32("DOSCALLS", 224, "DOSQUERYHTYPE",              os2_Dos32QueryHType);
+        pfnRegister32("DOSCALLS", 225, "DOSQUERYVERIFY",             os2_Dos32QueryVerify);
+        pfnRegister32("DOSCALLS", 226, "DOSDELETEDIR",               os2_Dos32DeleteDir);
+        pfnRegister32("DOSCALLS", 227, "DOSSCANENV",                 os2_Dos32ScanEnv);
+        pfnRegister32("DOSCALLS", 228, "DOSSEARCHPATH",              os2_Dos32SearchPath);
+        pfnRegister32("DOSCALLS", 229, "DOSSLEEP",                   os2_Dos32Sleep);
+        pfnRegister32("DOSCALLS", 230, "DOSGETDATETIME",             os2_Dos32GetDateTime);
+        pfnRegister32("DOSCALLS", 231, "DOSDEVCONFIG",               os2_Dos32DevConfig);
+        pfnRegister32("DOSCALLS", 234, "DOSEXIT",                    os2_Dos32Exit);
+        pfnRegister32("DOSCALLS", 237, "DOSRESUMETHREAD",            os2_Dos32ResumeThread);
+        pfnRegister32("DOSCALLS", 238, "DOSSUSPENDTHREAD",           os2_Dos32SuspendThread);
+        pfnRegister32("DOSCALLS", 254, "DOSRESETBUFFER",             os2_Dos32ResetBuffer);
+        pfnRegister32("DOSCALLS", 255, "DOSSETCURRENTDIR",           os2_Dos32SetCurrentDir);
+        pfnRegister32("DOSCALLS", 256, "DOSSETFILEPTR",              os2_Dos32SetFilePtr);
+        pfnRegister32("DOSCALLS", 257, "DOSCLOSE",                   os2_Dos32Close);
+        pfnRegister32("DOSCALLS", 258, "DOSCOPY",                    os2_Dos32Copy);
+        pfnRegister32("DOSCALLS", 259, "DOSDELETE",                  os2_Dos32Delete);
+        pfnRegister32("DOSCALLS", 263, "DOSFINDCLOSE",               os2_Dos32FindClose);
+        pfnRegister32("DOSCALLS", 264, "DOSFINDFIRST",               os2_Dos32FindFirst);
+        pfnRegister32("DOSCALLS", 265, "DOSFINDNEXT",                os2_Dos32FindNext);
+        pfnRegister32("DOSCALLS", 270, "DOSCREATEDIR",               os2_Dos32CreateDir);
+        pfnRegister32("DOSCALLS", 271, "DOSMOVE",                    os2_Dos32Move);
+        pfnRegister32("DOSCALLS", 272, "DOSSETFILESIZE",             os2_Dos32SetFileSize);
+        pfnRegister32("DOSCALLS", 273, "DOSOPEN",                    os2_Dos32Open);
+        pfnRegister32("DOSCALLS", 274, "DOSQUERYCURRENTDIR",         os2_Dos32QueryCurrentDir);
+        pfnRegister32("DOSCALLS", 275, "DOSQUERYCURRENTDISK",        os2_Dos32QueryCurrentDisk);
+        pfnRegister32("DOSCALLS", 279, "DOSQUERYFILEINFO",           os2_Dos32QueryFileInfo);
+        pfnRegister32("DOSCALLS", 281, "DOSREAD",                    os2_Dos32Read);
+        pfnRegister32("DOSCALLS", 282, "DOSWRITE",                   os2_Dos32Write);
+        pfnRegister32("DOSCALLS", 283, "DOSEXECPGM",                 os2_Dos32ExecPgm);
+        pfnRegister32("DOSCALLS", 291, "DOSQUERYCP",                 os2_Dos32QueryCp);
+        pfnRegister32("DOSCALLS", 299, "DOSALLOCMEM",                os2_Dos32AllocMem);
+        pfnRegister32("DOSCALLS", 304, "DOSFREEMEM",                 os2_Dos32FreeMem);
+        pfnRegister32("DOSCALLS", 311, "DOSCREATETHREAD",            os2_Dos32CreateThread);
+        pfnRegister32("DOSCALLS", 312, "DOSGETINFOBLOCKS",           os2_Dos32GetInfoBlocks);
+        pfnRegister32("DOSCALLS", 323, "DOSQUERYAPPTYPE",            os2_Dos32QueryAppType);
+        pfnRegister32("DOSCALLS", 324, "DOSCREATEEVENTSEM",          os2_Dos32CreateEventSem);
+        pfnRegister32("DOSCALLS", 325, "DOSOPENEVENTSEM",            os2_Dos32OpenEventSem);
+        pfnRegister32("DOSCALLS", 326, "DOSCLOSEEVENTSEM",           os2_Dos32CloseEventSem);
+        pfnRegister32("DOSCALLS", 327, "DOSRESETEVENTSEM",           os2_Dos32ResetEventSem);
+        pfnRegister32("DOSCALLS", 328, "DOSPOSTEVENTSEM",            os2_Dos32PostEventSem);
+        pfnRegister32("DOSCALLS", 329, "DOSWAITEVENTSEM",            os2_Dos32WaitEventSem);
+        pfnRegister32("DOSCALLS", 330, "DOSQUERYEVENTSEM",           os2_Dos32QueryEventSem);
+        pfnRegister32("DOSCALLS", 331, "DOSCREATEMUTEXSEM",          os2_Dos32CreateMutexSem);
+        pfnRegister32("DOSCALLS", 332, "DOSOPENMUTEXSEM",            os2_Dos32OpenMutexSem);
+        pfnRegister32("DOSCALLS", 333, "DOSCLOSEMUTEXSEM",           os2_Dos32CloseMutexSem);
+        pfnRegister32("DOSCALLS", 334, "DOSREQUESTMUTEXSEM",         os2_Dos32RequestMutexSem);
+        pfnRegister32("DOSCALLS", 335, "DOSRELEASEMUTEXSEM",         os2_Dos32ReleaseMutexSem);
+        pfnRegister32("DOSCALLS", 336, "DOSQUERYMUTEXSEM",           os2_Dos32QueryMutexSem);
+        pfnRegister32("DOSCALLS", 337, "DOSCREATEMUXWAITSEM",        os2_Dos32CreateMuxWaitSem);
+        pfnRegister32("DOSCALLS", 338, "DOSOPENMUXWAITSEM",          os2_Dos32OpenMuxWaitSem);
+        pfnRegister32("DOSCALLS", 339, "DOSCLOSEMUXWAITSEM",         os2_Dos32CloseMuxWaitSem);
+        pfnRegister32("DOSCALLS", 340, "DOSWAITMUXWAITSEM",          os2_Dos32WaitMuxWaitSem);
+        pfnRegister32("DOSCALLS", 341, "DOSADDMUXWAITSEM",           os2_Dos32AddMuxWaitSem);
+        pfnRegister32("DOSCALLS", 342, "DOSDELETEMUXWAITSEM",        os2_Dos32DeleteMuxWaitSem);
+        pfnRegister32("DOSCALLS", 343, "DOSQUERYMUXWAITSEM",         os2_Dos32QueryMuxWaitSem);
+        pfnRegister32("DOSCALLS", 348, "DOSQUERYSYSINFO",            os2_Dos32QuerySysInfo);
+        pfnRegister32("DOSCALLS", 354, "DOSSETEXCEPTIONHANDLER",     os2_Dos32SetExceptionHandler);
+        pfnRegister32("DOSCALLS", 355, "DOSUNSETEXCEPTIONHANDLER",   os2_Dos32UnsetExceptionHandler);
+        pfnRegister32("DOSCALLS", 382, "DOSSETSIGNALEXCEPTIONFOCUS", os2_Dos32SetSignalExceptionFocus);
+        pfnRegister32("DOSCALLS", 395, "DOSQUERYCTRYINFO",           os2_Dos32QueryCtryInfo);
+        pfnRegister32("DOSCALLS", 425, "DOSFLATTOSEL",               os2_Dos32FlatToSel);
+        pfnRegister32("DOSCALLS", 426, "DOSSELTOFLAT",               os2_Dos32SelToFlat);
+
 
 
         printf("[Doscalls] Autonomous 16/32-bit Core Engine registration completed via NTDLL pipeline.\n");

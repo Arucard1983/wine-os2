@@ -7,17 +7,21 @@ IMPORTS   = advapi32 ntdll
 ENABLE_ARCHS = i386
 
 C_SRCS = \
+	doscalls_dir.c \
 	doscalls_threads.c \
 	doscalls_file.c \
 	doscalls_mem.c \
 	doscalls_proc.c \
+	doscalls_sem.c \
 	doscalls_system.c \
 	doscalls_main.c
 
 SOURCES = \
+	doscalls_dir.c \
 	doscalls_file.c \
 	doscalls_main.c \
 	doscalls_mem.c \
 	doscalls_proc.c \
+	doscalls_sem.c \
 	doscalls_system.c \
 	doscalls_threads.c
