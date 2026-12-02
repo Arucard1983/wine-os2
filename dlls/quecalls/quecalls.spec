@@ -11,6 +11,7 @@
 13    cdecl DosWriteQueue(long long long ptr long) os2_DosWriteQueue
 14    cdecl DosQueryQueue(long ptr) os2_DosQueryQueue
 15    cdecl DosPurgeQueue(long) os2_DosPurgeQueue
+16    cdecl DosPeekQueue(long ptr ptr ptr ptr long ptr long) os2_DosPeekQueue
 
 # =========================================================================
 # 16-BIT LEGACY OS/2 THUNKS (NE Subsystem - Offset 10000)
@@ -33,3 +34,4 @@
 20013 cdecl Dos32WriteQueue(ptr) os2_Dos32WriteQueue
 20014 cdecl Dos32QueryQueue(ptr) os2_Dos32QueryQueue
 20015 cdecl Dos32PurgeQueue(ptr) os2_Dos32PurgeQueue
+20016 cdecl Dos32PeekQueue(ptr) os2_Dos32PeekQueue
