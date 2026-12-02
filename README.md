@@ -19,10 +19,21 @@ Like the original NT subsystem, all virtual OS/2 configuration will be stored on
 To avoid reinvent the wheel (like similar projects like OS2Free or 2ine), Wine's own Win32 API foundation will be used to implement the OS/2 user space API.
 The initial project will implement the DOSCALLS using NTDLL from Wine codebase. NLS, VIOCALLS, MOUCALLS, KBDCALLS and other critical dlls would be implemented over Win32 API.
 Later on, Presentation Manager will be implemented using GDI32, USER32, KERNEL32 and other potential dlls from Wine itself.
-To avoid the chaotic 16-bit and 32-bit API mixing, and the limitations of real GDT/LDT manipulation to run 16-bits code on modern CPU, an optimized 286 Ring 3 emulator with callgates thunks will run the 16-bit code and forward to 32-bit functions. With this setup, 16-bit programs can multitask using native NTAPI threads and semaphores and an instance of 286 emulator for each thread, and have their own LDT in software with 8192 selectors. Each selector can be assigned to a 64 kb block of RAM, or a callgate to an ordinal of a system DLL. However, due to this scheme, it is highly unlikely that a single 16-bit could handle up to 512 MB of RAM. Nevertheless the first 16 selectors are softblocked to be used by Real Mode RAM areas, that in this subsystem is just a set of read-only array blocks with zeroes.  
+
+To avoid the chaotic 16-bit and 32-bit API mixing, and the limitations of real GDT/LDT manipulation to run 16-bits code on modern CPU, an optimized 286 Ring 3 emulator with callgates thunks will run the 16-bit code and forward to master API functions. With this setup, 16-bit programs can multitask using native NTAPI threads and semaphores and an instance of 286 emulator for each thread, and have their own LDT in software with 8192 selectors. Each selector can be assigned to a 64 kb block of RAM, or a callgate to an ordinal of a system DLL. However, due to this scheme, it is highly unlikely that a single 16-bit could handle up to 512 MB of RAM. Nevertheless the first 16 selectors are softblocked to be used by Real Mode RAM areas, that in this subsystem is just a set of read-only array blocks with zeroes.  
 The final steps, should be dedicated to bridge Network, Printing, System Administrations, REXX, and etc, using Wine infrastructure, and an open-source implementation of REXX.
-Multimedia, such as MMPM/2, DIVE, RAGE and OpenGL, will be dedicated at the end, where Wine's DirectX will be used as a foundation.
+And 32-bits LX apps run under a hybrid 386 emulator where some critical opcodes are emulated, and switched to native execution using NTDLL functions (NtContinue), with OS/2 structures por TIB, PIB over SEH. When the program starts, makes a syscall, start a thread or call a 16-bit routine (not yet implemented), the 386 emulator uses an interruption and switch to opcodes, and then uses trampolines functions using Nt* functions. Then the 32-bit wine-thunks and called, the arguments are processed inside the DLL, and then call the canonical API function. Some functions like DosCreateThread uses several specialized functions, since on LX the loader starts a new thread to the program at startup. NE programs will start a thread when requested by the Dos16CreateThread only.
+
+Additional features after Presentation Manager such as Multimedia, such as MMPM/2, DIVE, RAGE and OpenGL, will be dedicated at the end, where Wine's DirectX will be used as a foundation.
 Also by using the Wine foundation, it is expected that a OS/2 program will call a Windows program, and vice-versa. There's no need to implement the MDOS or Win-OS/2 since their functionality is now inherent.
+
+## BONUS: POSIX SUBSYSTEM
+
+The project also adds a quick implementation of the POSIX subsystem, made with the posix.exe program and native unixcall.so, to run host (macOS, Linux, BSD) programs inside Wine. 
+For example to run ls inside Wine, just run wine cmd, and then:
+```
+wine posix --keep-wine-env "Z:\usr\bin\ls" -la
+```
 
 ## QUICK START
 
@@ -50,6 +61,33 @@ Run programs as `wine program`. For more information and problem
 resolution, read the rest of this file, the Wine man page, and
 especially the wealth of information found at https://www.winehq.org.
 
+## QUICK START (OS/2)
+
+If ensure a clean build, run inside the source tree
+
+```
+git add include/os2types.h
+git add include/wineos2_386cpu.h 
+git add include/wineos2_286cpu.h
+git add dlls/doscalls
+git add programs/posix
+git add programs/rexx
+git add programs/rxqueue
+git add programs/rxstack 
+git add programs/pmshell
+git add programs/wineos2
+```
+Also replace doscalls to kbdcalls, viocalls, moucalls, quecalls, msg, sesmgr, nls, wineos2.cpl on git commads
+
+then compile with the following
+
+```
+./tools/make_makefiles
+./configure --prefix=/opt/wine-os2 --enable-archs=i386,x86_64 --with-mingw
+make -j8
+sudo make install
+```
+The rest are similar to vanilla wine.
 
 ## REQUIREMENTS
 
@@ -162,6 +200,12 @@ The wineos2.exe loader should be activated by the Wine's loader, otherwise use..
 ```
 wine wineos2.exe program.exe
 ```
+
+Also REXX scripts are supported, but without OS/2 integration yet.
+```
+wine rexx script.cmd
+```
+
 
 ## GETTING MORE INFORMATION
 
