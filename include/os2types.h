@@ -1,4 +1,4 @@
-/* 
+/*
  *  os2types.h - Base Architectural Types for IBM OS/2 Subsystem Compatibility
  *  (c) Arucard 2026 - Wine-OS/2 Project
  */
@@ -14,6 +14,8 @@ typedef char           CHAR;    /* 8 bits */
 typedef uint8_t        BYTE;    /* 8 bits */
 typedef uint16_t       USHORT;  /* 16 bits */
 typedef int16_t        SHORT;   /* 16 bits (for APIs PM/VIO) */
+typedef ULONG          BOOL32;
+typedef BOOL32         *PBOOL32;
 
 /* 2. RETURN CODES AND HANDLES */
 typedef ULONG          APIRET;   /* Native 32-bit (LX) return code */
@@ -24,13 +26,27 @@ typedef USHORT         HVPS;     /* AVIO Presentation Space handle (16 bits) */
 typedef HVPS           *PHVPS;   /* AVIO Pointer */
 typedef ULONG          HKBD;     /* KBD handle */
 typedef ULONG          HMOU;     /* MOU handle */
+typedef ULONG          TID;      /* 32-bit Thread ID */
+typedef TID            *PTID;    /* 32-bit Thread ID Pointer */
+typedef USHORT         TID16;    /* 16-bit Thread ID */
+typedef TID16          *PTID16;  /* 16-bit Thread ID Pointer */
 
+/* Thread & Process Control Constants */
+#define EXIT_THREAD            0L
+#define EXIT_PROCESS           1L
+
+#define CREATE_READY           0L
+#define CREATE_SUSPENDED       1L
+#define STACK_SPARSE           0L
+#define STACK_COMMITTED        2L
 
 /* Fix: Protected against duplicate definitions from windows.h / winerror.h */
 #ifndef NO_ERROR
 #define NO_ERROR       0L
 #endif
 
+#define ERROR_INVALID_THREADID     309L
+#define ERROR_MAX_THRDS_REACHED    164L
 #define ERROR_VIO_INVALID_PARAMS   421L
 #define ERROR_VIO_INVALID_HANDLE   436L
 
@@ -39,8 +55,9 @@ typedef void          *PVOID;
 typedef CHAR          *PCH;
 typedef CHAR          *PCHAR;
 typedef char          *PSZ;
-typedef uint32_t OS2_SEGPTR;   /* Pointer of 16:16 (offset on lower 16 bits, seletor on higher 16 bits) */
-typedef uint32_t OS2_FLATPTR32;/* Pointer of 32 bits (LX) */
+typedef uint32_t       OS2_SEGPTR;    /* Pointer of 16:16 (offset on lower 16 bits, selector on higher 16 bits) */
+typedef uint32_t       OS2_FLATPTR32; /* Pointer of 32 bits (LX) */
+typedef VOID           (APIENTRY *PFNTHREAD)(ULONG);
 
 #pragma pack(push, 1)
 
@@ -78,9 +95,9 @@ typedef struct _VIOFONTINFO {
 #define VQF_PUBLIC  0x0001L
 #define VQF_PRIVATE 0x0002L
 
-/* Struct for MAtrix Cell Sixe (used by VioQueryFonts and VioSetDeviceCellSize) */
+/* Struct for Matrix Cell Size (used by VioQueryFonts and VioSetDeviceCellSize) */
 typedef struct _VIOFONTCELLSIZE {
-    LONG cx; /* lenght of cell in pixels */
+    LONG cx; /* length of cell in pixels */
     LONG cy; /* height of cell in pixels */
 } VIOFONTCELLSIZE, *PVIOFONTCELLSIZE;
 
@@ -101,11 +118,11 @@ typedef struct _STRINGINBUF {
 } STRINGINBUF, *PSTRINGINBUF;
 
 typedef struct _KBDSTATUS {
-    USHORT cb;        /* Structure size */
-    USHORT fsMask;    /* Action mask */
+    USHORT cb;           /* Structure size */
+    USHORT fsMask;       /* Action mask */
     USHORT chTurnAround; /* Turnaround character */
-    USHORT fsInterim; /* Interim console flags */
-    USHORT fsState;   /* Shift/Ctrl/Alt state flags */
+    USHORT fsInterim;    /* Interim console flags */
+    USHORT fsState;      /* Shift/Ctrl/Alt state flags */
 } KBDSTATUS, *PKBDSTATUS;
 
 /* --- Estruturas de Tempo e Data do OS/2 (Usadas em Sistemas de Ficheiros) --- */
@@ -121,20 +138,32 @@ typedef struct _FTIME {
     USHORT hours   : 5; /* 0-23 */
 } FTIME, *PFTIME;
 
+typedef struct _FILESTATUS3 {
+    FDATE  fdateCreation;
+    FTIME  ftimeCreation;
+    FDATE  fdateLastAccess;
+    FTIME  ftimeLastAccess;
+    FDATE  fdateLastWrite;
+    FTIME  ftimeLastWrite;
+    ULONG  cbFile;
+    ULONG  cbFileAlloc;
+    ULONG  attrFile;
+} FILESTATUS3, *PFILESTATUS3;
+
 /* --- Directory Structures (DOSCALLS) --- */
 typedef struct _FILEFINDBUF3 {
     ULONG  oNextEntryOffset; /* Offset to next entry (0 if last) */
-    FDATE  fdateCreation;   /* File creation Day */
-    FTIME  ftimeCreation;   /* File creation Hour*/
-    FDATE  fdateLastAccess; /* Last Date access  */
-    FTIME  ftimeLastAccess; /* Last Hour access */
-    FDATE  fdateLastWrite;  /* Last change date */
-    FTIME  ftimeLastWrite;  /* Last change hour */
-    ULONG  cbFile;          /* File size (End of File) */
-    ULONG  cbFileAlloc;     /* File disk size */
-    ULONG  attrFile;        /* File attributes (ReadOnly, Hidden, Dir, etc.) */
-    UCHAR  cchName;         /* Name lenght (in bytes) */
-    CHAR   achName[256];    /* Buffer with ASCIZ name file */
+    FDATE  fdateCreation;    /* File creation Day */
+    FTIME  ftimeCreation;    /* File creation Hour*/
+    FDATE  fdateLastAccess;  /* Last Date access  */
+    FTIME  ftimeLastAccess;  /* Last Hour access */
+    FDATE  fdateLastWrite;   /* Last change date */
+    FTIME  ftimeLastWrite;   /* Last change hour */
+    ULONG  cbFile;           /* File size (End of File) */
+    ULONG  cbFileAlloc;      /* File disk size */
+    ULONG  attrFile;         /* File attributes (ReadOnly, Hidden, Dir, etc.) */
+    UCHAR  cchName;          /* Name length (in bytes) */
+    CHAR   achName[256];     /* Buffer with ASCIZ name file */
 } FILEFINDBUF3, *PFILEFINDBUF3;
 
 typedef struct _PTRLOC {
@@ -142,22 +171,46 @@ typedef struct _PTRLOC {
     USHORT col; /* Column (mouse Y coordinate) */
 } PTRLOC, *PPTRLOC;
 
-
 /* =========================================================================
- * 32-BIT OS/2 PROCESS INFORMATION BLOCK (PIB) STRUCT
+ * 6. 32-BIT OS/2 THREAD & PROCESS INFORMATION BLOCKS (TIB / PIB)
  * ========================================================================= */
+typedef struct _OS2_TIB2 {
+    ULONG  tib2_ultid;         /* 0x00: Thread ID (TID) */
+    ULONG  tib2_ulpri;         /* 0x04: Thread priority */
+    ULONG  tib2_version;       /* 0x08: TIB2 Version (20) */
+    USHORT tib2_usMCCount;     /* 0x0C: Must-Complete count */
+    USHORT tib2_usMCForceFlag; /* 0x0E: Must-Complete force flag */
+} OS2_TIB2, *POS2_TIB2;
+
+typedef struct _OS2_TIB {
+    ULONG    tib_pexchain;     /* 0x00: Head of SEH (0xFFFFFFFF = end) */
+    ULONG    tib_pstack;       /* 0x04: Base/top of stack */
+    ULONG    tib_pstacklimit;  /* 0x08: Bottom boundary of stack */
+    ULONG    tib_ptib2;        /* 0x0C: Linear Pointer (0:32) to OS2_TIB2 */
+    ULONG    tib_version;      /* 0x10: TIB Version (20) */
+    ULONG    tib_ordinal;      /* 0x14: Thread process Number */
+    ULONG    tib_self;         /* 0x18: Linear Auto-pointer to this TIB (FS:[0x18]) */
+    OS2_TIB2 tib2_inline;      /* 0x1C: Inline data of TIB2 */
+} OS2_TIB, *POS2_TIB;
+
 typedef struct _OS2_PIB {
-    ULONG  pib_ulpid;      /* Process ID (PID) */
-    ULONG  pib_ulppid;     /* Parent Process ID (PPID) */
-    ULONG  pib_ulhmte;     /* Module handle of the executable */
-    PCH    pib_pchcmd;     /* Command line string flat pointer */
-    PCH    pib_pchenv;     /* Environment block flat pointer */
-    ULONG  pib_flstatus;   /* Process status flags */
-    ULONG  pib_ultype;     /* Process type (0 = VIO Window, 1 = PM, etc.) */
+    ULONG  pib_ulpid;          /* 0x00: Process ID (PID) */
+    ULONG  pib_ulppid;         /* 0x04: Parent Process ID (PPID) */
+    ULONG  pib_ulhmte;         /* 0x08: Module handle of the executable */
+    PCH    pib_pchcmd;         /* 0x0C: Command line string flat pointer */
+    PCH    pib_pchenv;         /* 0x10: Environment block flat pointer */
+    ULONG  pib_flstatus;       /* 0x14: Process status flags */
+    ULONG  pib_ultype;         /* 0x18: Process type (0 = FullScreen, 2 = VIO, 3 = PM) */
 } OS2_PIB, *POS2_PIB;
+
+typedef struct _SEMRECORD {
+    ULONG hsemCur;
+    ULONG ulUser;
+} SEMRECORD, *PSEMRECORD;
+
 
 #pragma pack(pop)
 
-
 #endif /* __WINE_OS2TYPES_H */
+
 

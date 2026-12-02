@@ -17,9 +17,6 @@
 
 #include "os2types.h"
 
-/* NTDLL atomic context switch prototype (replaces inline assembly) */
-NTSYSAPI NTSTATUS NTAPI NtContinue(PCONTEXT ContextRecord, BOOLEAN TestAlert);
-
 /* ============================================================================
  * 1. DYNAMIC 32-BIT SYSCALL TABLE & TRAMPOLINE SETTINGS (Symmetric to NE LDT)
  * ============================================================================ */
@@ -320,7 +317,7 @@ static inline void cpu386_init_thread_context(CPU386_STATE *cpu, OS2_THREAD_STAR
          * [ESP+8]  = Reserved (0)
          * [ESP+12] = Environment Pointer
          * [ESP+16] = Command Line Pointer */
-         cpu386_push32(cpu, (uint32_t*)(uintptr_t)ctx->pib->pib_pchcmd);
+         cpu386_push32(cpu, (uint32_t)(uintptr_t)ctx->pib->pib_pchcmd);
          cpu386_push32(cpu, (uint32_t)(uintptr_t)ctx->pib->pib_pchenv);
          cpu386_push32(cpu, 0);
          cpu386_push32(cpu, ctx->pib->pib_ulhmte);
@@ -354,9 +351,11 @@ static inline int cpu386_step(CPU386_STATE *cpu) {
         if (idx > 0 && idx < SYSCALL32_MAX_ENTRIES && virtual_syscall32[idx].present) {
             OS2_SYSCALL32_ENTRY* entry = &virtual_syscall32[idx];
             if (entry->wine_thunk) {
+                printf("[API TRACE: CPU386] Calling Syscall32: %s #%u (%s)\n",
+                       entry->mod_name, entry->ordinal, entry->func_name);
                 cpu->eax = entry->wine_thunk(cpu);
             } else {
-                fprintf(stderr, "[CPU386] Unimplemented Syscall32: %s #%u (%s)\n",
+                fprintf(stderr, "[ERROR: CPU386] Unimplemented Syscall32: %s #%u (%s)\n",
                         entry->mod_name, entry->ordinal, entry->func_name);
                 cpu->eax = 1; /* ERROR_INVALID_FUNCTION */
             }
@@ -646,9 +645,11 @@ static inline int cpu386_step(CPU386_STATE *cpu) {
                     if (idx > 0 && idx < SYSCALL32_MAX_ENTRIES && virtual_syscall32[idx].present) {
                         OS2_SYSCALL32_ENTRY* entry = &virtual_syscall32[idx];
                         if (entry->wine_thunk) {
+                            printf("[HYBRID: API TRACE] Calling Syscall32: %s #%u (%s)\n",
+                                    entry->mod_name, entry->ordinal, entry->func_name);
                             cpu->eax = entry->wine_thunk(cpu);
                         } else {
-                            fprintf(stderr, "[HYBRID] Unimplemented Syscall32: %s #%u (%s)\n",
+                            fprintf(stderr, "[ERROR: HYBRID] Unimplemented Syscall32: %s #%u (%s)\n",
                                     entry->mod_name, entry->ordinal, entry->func_name);
                             cpu->eax = 1; /* ERROR_INVALID_FUNCTION */
                         }
@@ -694,6 +695,16 @@ static inline int cpu386_step(CPU386_STATE *cpu) {
                     return EXCEPTION_CONTINUE_EXECUTION;
                 }
             }
+            /* Debugging search */
+            if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+                uint8_t *b = (uint8_t *)(uintptr_t)rec->ExceptionAddress;
+                fprintf(stderr, "[VEH UNHANDLED] EIP=0x%08X | FaultAddr=0x%08X (%s) | Bytes: %02X %02X %02X %02X %02X %02X\n",
+                        (uint32_t)(uintptr_t)rec->ExceptionAddress,
+                        (uint32_t)rec->ExceptionInformation[1],
+                        rec->ExceptionInformation[0] == 0 ? "READ" : (rec->ExceptionInformation[0] == 1 ? "WRITE" : "EXEC"),
+                        b[0], b[1], b[2], b[3], b[4], b[5]);
+                fflush(stderr);
+            }
             return EXCEPTION_CONTINUE_SEARCH;
         }
         static inline void cpu386_ensure_veh_installed(void) {
@@ -719,16 +730,32 @@ static inline int cpu386_step(CPU386_STATE *cpu) {
          •                           *
          7. NTAPI THREAD LAUNCHER (Used by Loader Main Thread)
          • ============================================================================ */
+
         static void WINAPI os2_386_thread_proc(void *lpParam) {
-            cpu386_ensure_veh_installed();OS2_THREAD_START_CTX *ctx_in = (OS2_THREAD_START_CTX *)lpParam;
+            cpu386_ensure_veh_installed();
+            OS2_THREAD_START_CTX *ctx_in = (OS2_THREAD_START_CTX *)lpParam;
             OS2_THREAD_START_CTX local_ctx = *ctx_in;
-            free(ctx_in);CPU386_STATE cpu;
+            free(ctx_in);
+
+            CPU386_STATE cpu;
             cpu386_init_thread_context(&cpu, &local_ctx);
-            tls_current_cpu386 = &cpu;/* Launch native hybrid execution */
-            cpu386_enter_native(&cpu);/* Fallback cleanup if NtContinue ever returns */
+
+            /* Update stack limits on TEB using NtCurrentTeb() (pure NTAPI) */
+            NT_TIB *win_tib = (NT_TIB *)NtCurrentTeb();
+            if (win_tib && cpu.tib) {
+                win_tib->ExceptionList = (struct _EXCEPTION_REGISTRATION_RECORD *)(uintptr_t)0xFFFFFFFFU;
+                win_tib->StackBase     = (PVOID)(uintptr_t)((cpu.tib->tib_pstack + 0xFFFU) & ~0xFFFU);
+                win_tib->StackLimit    = (PVOID)(uintptr_t)(cpu.tib->tib_pstacklimit & ~0xFFFU);
+            }
+
+            tls_current_cpu386 = &cpu;
+            cpu386_enter_native(&cpu);
+
             os2_tib_destroy(cpu.tib);
             RtlExitUserThread(0);
         }
+
+
         static inline HANDLE os2_create_thread_386(const OS2_THREAD_START_CTX *ctx, DWORD *out_tid) {
             if (!ctx) return NULL;
             OS2_THREAD_START_CTX *heap_ctx = (OS2_THREAD_START_CTX *)malloc(sizeof(OS2_THREAD_START_CTX));
@@ -753,7 +780,7 @@ static inline int cpu386_step(CPU386_STATE *cpu) {
                 return NULL;
             }
             if (out_tid) {
-                out_tid = (DWORD)(uintptr_t)cid.UniqueThread;
+                *out_tid = (DWORD)(uintptr_t)cid.UniqueThread;
             }
             return hThread;
         }
