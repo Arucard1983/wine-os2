@@ -19,8 +19,6 @@
 /* ENFORCED FIX: Centralized global memory allocation instance for the shared virtual LDT and IDT */
 OS2_LDT_ENTRY virtual_ldt[LDT_MAX_ENTRIES];
 OS2_IDT_ENTRY virtual_idt[IDT_MAX_ENTRIES];
-
-/* No topo do wineos2_main.c, junto à virtual_ldt */
 OS2_SYSCALL32_ENTRY virtual_syscall32[SYSCALL32_MAX_ENTRIES];
 
 /* =========================================================================
@@ -114,6 +112,7 @@ int lx_process_object_pages(FILE* file, uint32_t ne_base, void* hdr, void* obj, 
 int lx_process_ne_segments(FILE* file, uint32_t ne_base, void* ne_header_ptr);
 int wineos2_resolve_lx_fixups(FILE* file, uint32_t ne_base, void* lx_hdr, void* objects, void* allocated_objects);
 void wineos2_initialize_lx_stack(void* stack_ptr, uint32_t stack_size, CONTEXT* thread_ctx);
+DWORD lx_flags_to_win32_protect(uint32_t lx_flags);
 
 #pragma pack(push, 1)
 
@@ -276,11 +275,17 @@ int wineos2_execute_lx_process_win32(FILE* file, uint32_t ne_lfanew, uint32_t ac
         if (fread(&lx_objects[i], sizeof(LX_OBJECT), 1, file) != 1) break;
         if (lx_objects[i].size == 0) continue;
 
+        SIZE_T page_sz = lx_hdr.page_size ? lx_hdr.page_size : 4096;
+        SIZE_T alloc_sz = (lx_objects[i].num_pages > 0)
+        ? ((SIZE_T)lx_objects[i].num_pages * page_sz)
+        : lx_objects[i].size;
+
         allocated_address = VirtualAlloc((LPVOID)(uintptr_t)lx_objects[i].base_addr,
-                                         lx_objects[i].size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                                         alloc_sz, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
         if (!allocated_address) {
-            allocated_address = VirtualAlloc(NULL, lx_objects[i].size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+            allocated_address = VirtualAlloc(NULL, alloc_sz, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
         }
+
         if (!allocated_address) {
             printf("[LX Error] Critical memory allocation mapping failed at 0x%08X\n", lx_objects[i].base_addr);
             return 0;
@@ -289,6 +294,7 @@ int wineos2_execute_lx_process_win32(FILE* file, uint32_t ne_lfanew, uint32_t ac
         allocated_objects[i].host_address = allocated_address;
         allocated_objects[i].base_addr    = lx_objects[i].base_addr;
         allocated_objects[i].size         = lx_objects[i].size;
+
     }
 
     /* Process pages and single objects once */
@@ -299,6 +305,15 @@ int wineos2_execute_lx_process_win32(FILE* file, uint32_t ne_lfanew, uint32_t ac
     if (!wineos2_resolve_lx_fixups(file, ne_lfanew, (void*)&lx_hdr, lx_objects, allocated_objects)) {
         printf("[LX Error] Failed to resolve LX fixups.\n");
         return 0;
+    }
+
+    for (i = 0; i < lx_hdr.num_objects && i < MAX_LX_OBJECTS; i++) {
+        if (allocated_objects[i].host_address && lx_objects[i].num_pages > 0) {
+            DWORD old_prot = 0;
+            DWORD final_prot = lx_flags_to_win32_protect(lx_objects[i].flags);
+            SIZE_T region_sz = (SIZE_T)lx_objects[i].num_pages * (lx_hdr.page_size ? lx_hdr.page_size : 4096);
+            VirtualProtect(allocated_objects[i].host_address, region_sz, final_prot, &old_prot);
+        }
     }
 
     /* Evaluate initial EIP and ESP from loaded objects */

@@ -104,6 +104,22 @@ typedef struct {
 #define LX_PAGE_RANGE       0x0004  /* Range of pages */
 #define LX_PAGE_COMPRESSED  0x0005  /* EXEPACK v2 (RLE + LZ77) */
 
+#define LX_OBJ_READABLE    0x0001
+#define LX_OBJ_WRITABLE    0x0002
+#define LX_OBJ_EXECUTABLE  0x0004
+
+DWORD lx_flags_to_win32_protect(uint32_t lx_flags) {
+    bool r = (lx_flags & LX_OBJ_READABLE)   != 0;
+    bool w = (lx_flags & LX_OBJ_WRITABLE)   != 0;
+    bool x = (lx_flags & LX_OBJ_EXECUTABLE) != 0;
+
+    if (x && w) return PAGE_EXECUTE_READWRITE;
+    if (x)      return PAGE_EXECUTE_READ;
+    if (w)      return PAGE_READWRITE;
+    if (r)      return PAGE_READONLY;
+    return PAGE_READWRITE; /* Safe Fallback for objects with explicit flags*/
+}
+
 static char **lx_module_cache = NULL;
 static uint32_t lx_module_cache_count = 0;
 
@@ -531,14 +547,15 @@ int lx_process_object_pages(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* hd
 
         if (!obj_host_base || obj->num_pages == 0) continue;
 
-        /* Garantir que todas as páginas do objeto estão reservadas, committed e graváveis */
-        if (!VirtualAlloc(obj_host_base, obj->num_pages * page_size, MEM_COMMIT, PAGE_READWRITE)) {
+        /* Garanties that all objects are committed and writable */
+         SIZE_T total_obj_bytes = (SIZE_T)obj->num_pages * page_size;
+        if (!VirtualAlloc(obj_host_base, total_obj_bytes, MEM_COMMIT, PAGE_READWRITE)) {
             for (uint32_t k = 0; k < obj->num_pages; k++) {
                 uint8_t* page_ptr = obj_host_base + (k * page_size);
                 if (!VirtualAlloc(page_ptr, page_size, MEM_COMMIT, PAGE_READWRITE)) {
                     if (!VirtualAlloc(page_ptr, page_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) {
-                        /* Se o endereço adjacente estiver ocupado, realoca o objeto inteiro num bloco contíguo */
-                        uint8_t* new_base = (uint8_t*)VirtualAlloc(NULL, obj->num_pages * page_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+                        /* If the adress is occupied, realloc the object within a single bloc */
+                        uint8_t* new_base = (uint8_t*)VirtualAlloc(NULL, total_obj_bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
                         if (!new_base) return 0;
                         memcpy(new_base, obj_host_base, k * page_size);
                         obj_host_base = new_base;
@@ -549,7 +566,7 @@ int lx_process_object_pages(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* hd
             }
         }
 
-        /* Se page_tbl_idx == 0, o objeto é puramente zero-filled (.bss) sem entradas na Object Page Map */
+        /* If page_tbl_idx == 0, the object is zero-filled (.bss) without entries on Object Page Map */
         if (obj->page_tbl_idx == 0) {
             memset(obj_host_base, 0, obj->num_pages * page_size);
             continue;
@@ -559,7 +576,7 @@ int lx_process_object_pages(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* hd
             uint32_t global_page_idx = (obj->page_tbl_idx - 1) + p;
             uint8_t* dest_addr = obj_host_base + (p * page_size);
 
-            /* Proteção contra índices fora do total de páginas do cabeçalho */
+            /* Protection against indexes outside the number of header pages */
             if (hdr->num_pages > 0 && global_page_idx >= hdr->num_pages) {
                 memset(dest_addr, 0, page_size);
                 continue;
@@ -570,7 +587,7 @@ int lx_process_object_pages(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* hd
             LX_PAGE_ENTRY page_entry;
             fseek(file, map_entry_offset, SEEK_SET);
             if (fread(&page_entry, sizeof(LX_PAGE_ENTRY), 1, file) != 1) {
-                fprintf(stderr, "[LX Paging] Erro ao ler entrada %u da Object Page Map.\n", global_page_idx);
+                fprintf(stderr, "[LX Paging] Error on read %u on Object Page Map.\n", global_page_idx);
                 return 0;
             }
 
@@ -598,7 +615,7 @@ int lx_process_object_pages(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* hd
                         fread(comp_buf, 1, page_entry.data_size, file);
 
                         if (!lx_decompress_page(page_entry.flags, comp_buf, page_entry.data_size, dest_addr, page_size)) {
-                            fprintf(stderr, "[LX Paging] Falha na descompressão da página %u (flags=0x%04X).\n",
+                            fprintf(stderr, "[LX Paging] Failure on decompressing page %u (flags=0x%04X).\n",
                                     global_page_idx, page_entry.flags);
                             free(comp_buf);
                             return 0;
