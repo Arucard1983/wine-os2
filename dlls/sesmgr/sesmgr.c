@@ -242,7 +242,7 @@ uint16_t os2_Dos16StartSession(CPU286_Context* ctx) {
 }
 
 /* Dos16SelectSession (#14) - Pascal: (USHORT idSession, ULONG ulReserved) -> 6 bytes */
-uint16_t os2_Dos16SelectSession(CPU286_Context* ctx) {
+uint16_t os2_Dos16SetSession(CPU286_Context* ctx) {
     uint16_t sid = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
     return (uint16_t)os2_DosSelectSession((ULONG)sid);
 }
@@ -295,13 +295,13 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32 = (PFN_wineos2_register_syscall32)GetProcAddress(hCore, "wineos2_register_syscall32");
         if (!pfnRegister32) return FALSE;
         /* 16-bit NE Callgates (Official SESMGR Ordinals) */
-        pfnRegister("SESMGR", 14, "DOSSELECTSESSION", 6,  os2_Dos16SelectSession);
-        pfnRegister("SESMGR", 15, "DOSSTOPSESSION",   8,  os2_Dos16StopSession);
+        pfnRegister("SESMGR", 8, "DOSSTOPSESSION",   8,  os2_Dos16StopSession);
+        pfnRegister("SESMGR", 14, "DOSSETSESSION", 6,  os2_Dos16SetSession);
         pfnRegister("SESMGR", 17, "DOSSTARTSESSION",  12, os2_Dos16StartSession);
         /* 32-bit LX Syscalls (Official SESMGR Ordinals) */
-        pfnRegister32("SESMGR", 14, "DOSSELECTSESSION", os2_Dos32SelectSession);
-        pfnRegister32("SESMGR", 15, "DOSSTOPSESSION",   os2_Dos32StopSession);
-        pfnRegister32("SESMGR", 17, "DOSSTARTSESSION",  os2_Dos32StartSession);
+        pfnRegister32("SESMGR", 37, "DOSSTARTSESSION",  os2_Dos32StartSession);
+        pfnRegister32("SESMGR", 38, "DOSSELECTSESSION", os2_Dos32SelectSession);
+        pfnRegister32("SESMGR", 40, "DOSSTOPSESSION",   os2_Dos32StopSession);
         printf("[Sesmgr] Autonomous 16/32-bit Session Manager registration completed.\n");
         fflush(stdout);
     }
