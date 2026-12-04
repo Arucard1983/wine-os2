@@ -198,14 +198,21 @@ a bug.
 
 ## RUNNING OS/2 PROGRAMS
 
-The wineos2.exe loader should be activated by the Wine's loader, otherwise use...
+Before starting, export the WINEPREFIX as ~/.wine-os2, then run wine cmd to create the prefix.
+Finally run...
 ```
-wine wineos2.exe program.exe
+bash ./os2-setup.sh
+```
+To finish the custom subsystem configuration (until a proper method is implemented).
+
+To run OS/2 programs, if you followed the custom instructions, you need to run as...
+```
+ WINEPREFIX=~/.wine-os2 /opt/wine-os2/bin/wine wineos2.exe program.exe
 ```
 
 Also REXX scripts are supported, but without OS/2 integration yet.
 ```
-wine rexx script.cmd
+ WINEPREFIX=~/.wine-os2 /opt/wine-os2/bin/wine rexx script.cmd
 ```
 
 
