@@ -353,6 +353,7 @@ static inline int cpu386_step(CPU386_STATE *cpu) {
             if (entry->wine_thunk) {
                 printf("[API TRACE: CPU386] Calling Syscall32: %s #%u (%s)\n",
                        entry->mod_name, entry->ordinal, entry->func_name);
+                fflush(stdout);
                 cpu->eax = entry->wine_thunk(cpu);
             } else {
                 fprintf(stderr, "[ERROR: CPU386] Unimplemented Syscall32: %s #%u (%s)\n",
@@ -647,6 +648,7 @@ static inline int cpu386_step(CPU386_STATE *cpu) {
                         if (entry->wine_thunk) {
                             printf("[HYBRID: API TRACE] Calling Syscall32: %s #%u (%s)\n",
                                     entry->mod_name, entry->ordinal, entry->func_name);
+                            fflush(stdout);
                             cpu->eax = entry->wine_thunk(cpu);
                         } else {
                             fprintf(stderr, "[ERROR: HYBRID] Unimplemented Syscall32: %s #%u (%s)\n",

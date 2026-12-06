@@ -938,7 +938,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                 }
 
                 uint8_t modrm = *args_ptr;
-                uint8_t* local_args = args_ptr + 1; // Ponteiro local para o decoder e opcodes imediatos
+                uint8_t* local_args = args_ptr + 1; // Local pointer to decoder and adjacent opcodes
 
                 printf("[FPU 287] Opcode 0xD9 ModR/M = 0x%02X at CS:IP = %04X:%04X\n", modrm, ctx->cs, ctx->ip);
                 fflush(stdout);
@@ -5897,6 +5897,36 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                  * ========================================================================= */
                                 case 0xD6: {
                                     if (IS_CF_SET(ctx)) ctx->al = 0xFF; else ctx->al = 0x00;
+                                    ctx->ip++;
+                                    break;
+                                }
+
+                                /* =========================================================================
+                                 * OPCODE 0xD7: XLAT / XLATB (Table Look-up Translation)
+                                 * ========================================================================= */
+                                case 0xD7: {
+                                    uint16_t segment = (ctx->seg_override != 0) ? ctx->seg_override : ctx->ds;
+
+                                    /* Intel 286 Protected Mode: Accessing memory through a Null Selector triggers #GP(0) */
+                                    if ((segment >> 3) == 0) {
+                                        printf("[CPU TRAP] #GP(0) at XLAT (0xD7): Null Segment Selector at CS:IP = %04X:%04X\n",
+                                               ctx->cs, instruction_start_ip);
+                                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                                        return;
+                                    }
+
+                                    /* 16-bit wrapping offset: BX + unsigned AL */
+                                    uint16_t offset = (uint16_t)((ctx->bx + (uint16_t)ctx->al) & 0xFFFF);
+                                    uint8_t* table_entry = (uint8_t*)mode16to32(segment, offset);
+
+                                    if (!table_entry) {
+                                        printf("[CPU TRAP] #GP(Selector) at XLAT (0xD7): Segment Limit Violation at %04X:%04X\n",
+                                               segment, offset);
+                                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                                        return;
+                                    }
+
+                                    ctx->al = *table_entry;
                                     ctx->ip++;
                                     break;
                                 }
