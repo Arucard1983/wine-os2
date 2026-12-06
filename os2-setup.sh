@@ -6,6 +6,7 @@ export WINEPREFIX="${WINEPREFIX:-$HOME/.wine-os2}"
 PREFIX="$WINEPREFIX"
 export WINEOS2_HOST_ROOT="${WINEOS2_HOST_ROOT:-/opt/wine-os2}"
 WINE_BIN="${WINE_BIN:-$WINEOS2_HOST_ROOT/bin/wine}"
+WINESERVER_BIN="${WINESERVER_BIN:-$WINEOS2_HOST_ROOT/bin/wineserver}"
 SYSWOW64="$PREFIX/drive_c/windows/syswow64"
 OS2_DIR="$PREFIX/drive_c/os2"
 OS2_DLL_DIR="$OS2_DIR/dll"
@@ -25,69 +26,68 @@ OS2_CORE_DLLS=(
 )
 
 OS2_EXES=(
-"pmshell.exe" 
- "wineos2.exe"
- "rxqueue.exe"
- "rxstack.exe"
- )
+    "pmshell.exe"
+    "wineos2.exe"
+    "rxqueue.exe"
+    "rxstack.exe"
+)
+
 echo "Setup OS/2 Subsystem on prefix: $PREFIX"
 
-# 1. Check the if the prefix and syswow64 exists
+# 1. Check if the prefix and syswow64 exist
 if [ ! -d "$SYSWOW64" ]; then
     echo "Error: Directory $SYSWOW64 not found."
     echo "Execute 'wineboot' first to create the prefix"
     exit 1
 fi
 
-# 2. Create historical directories C:\os2 e C:\os2\dll
+# 2. Create historical directories C:\os2 and C:\os2\dll
 mkdir -p "$OS2_DLL_DIR" "$OS2_SYS_DIR"
 
-# 3. Create symlink on pmshell.exe on C:\os2\pmshell.exe
-echo "Creating symlinks on executables $OS2_DIR..."
+# 3. Create symlinks on C:\os2\*.exe
+echo "Creating symlinks for executables in $OS2_DIR..."
 for exe in "${OS2_EXES[@]}"; do
     if [ -f "$SYSWOW64/$exe" ]; then
         ln -sf "../windows/syswow64/$exe" "$OS2_DIR/$exe"
         echo "  [OK] C:\\OS2\\$exe"
     else
-        echo "  [WARNING] $exe not found on syswow64 (ignored)"
+        echo "  [WARNING] $exe not found in syswow64 (ignored)"
     fi
 done
 
 # 4. Create Symlinks on C:\os2\dll -> ../../windows/syswow64/
-echo "Searching $OS2_DLL_DIR..."
+echo "Linking core DLLs in $OS2_DLL_DIR..."
 for dll in "${OS2_CORE_DLLS[@]}"; do
     if [ -f "$SYSWOW64/$dll" ]; then
         ln -sf "../../windows/syswow64/$dll" "$OS2_DLL_DIR/$dll"
         echo "  [OK] $dll"
     else
-        echo "  [WARNING] $dll not found on syswow64 (Ignoring)"
+        echo "  [WARNING] $dll not found in syswow64 (ignored)"
     fi
 done
 
-# 5. Adding on Registry the basic OS/2 Settings
-echo "Injecting Wine-OS/2 Setup files (OS2.INI, OS2SYS.INI, Environment, Config.Sys) on Wine's Registy..."
+# 5. Adding basic OS/2 Settings to Registry
+echo "Injecting Wine-OS/2 Setup keys (OS2.INI, OS2SYS.INI, Environment, Config.Sys) into Wine's Registry..."
 
-# Basic keys (0x00000010 = FLG_ADDREG_KEYONLY)
-wine reg add "HKCU\\Software\\Wine\\WineOS2\\OS2.INI" /f >/dev/null
-wine reg add "HKLM\\Software\\Wine\\WineOS2\\OS2SYS.INI" /f >/dev/null
+"$WINE_BIN" reg add "HKCU\\Software\\Wine\\WineOS2\\OS2.INI" /f >/dev/null
+"$WINE_BIN" reg add "HKLM\\Software\\Wine\\WineOS2\\OS2SYS.INI" /f >/dev/null
 
-# Wine-OS/2 Masic Environement
-# Note: 0x00020000 = REG_EXPAND_SZ | 0x00000000 = REG_SZ
+# Wine-OS/2 Basic Environment
 ENV_KEY="HKLM\\Software\\Wine\\WineOS2\\Environment"
-wine reg add "$ENV_KEY" /v "PATH" /t REG_EXPAND_SZ /d "C:\\OS2;C:\\OS2\\SYSTEM;%PATH%" /f >/dev/null
-wine reg add "$ENV_KEY" /v "DPATH" /t REG_SZ /d "C:\\OS2;C:\\OS2\\SYSTEM" /f >/dev/null
-wine reg add "$ENV_KEY" /v "LIBPATH" /t REG_SZ /d ".;C:\\OS2\\DLL;C:\\OS2\\SYSTEM" /f >/dev/null
-wine reg add "$ENV_KEY" /v "COMSPEC" /t REG_EXPAND_SZ /d "%SystemRoot%\\system32\\cmd.exe" /f >/dev/null
-wine reg add "$ENV_KEY" /v "WINEOS2_HOST_ROOT" /t REG_SZ /d "$HOST_ROOT" /f >/dev/null
+"$WINE_BIN" reg add "$ENV_KEY" /v "PATH" /t REG_EXPAND_SZ /d "C:\\OS2;C:\\OS2\\SYSTEM;%PATH%" /f >/dev/null
+"$WINE_BIN" reg add "$ENV_KEY" /v "DPATH" /t REG_SZ /d "C:\\OS2;C:\\OS2\\SYSTEM" /f >/dev/null
+"$WINE_BIN" reg add "$ENV_KEY" /v "LIBPATH" /t REG_SZ /d ".;C:\\OS2\\DLL;C:\\OS2\\SYSTEM" /f >/dev/null
+"$WINE_BIN" reg add "$ENV_KEY" /v "COMSPEC" /t REG_EXPAND_SZ /d "%SystemRoot%\\system32\\cmd.exe" /f >/dev/null
+"$WINE_BIN" reg add "$ENV_KEY" /v "WINEOS2_HOST_ROOT" /t REG_SZ /d "$WINEOS2_HOST_ROOT" /f >/dev/null
 
-# Setup of (PROTSHELL) on Config.sys
+# Setup of PROTSHELL in Config.sys
 CFGSYS_KEY="HKLM\\Software\\Wine\\WineOS2\\Config.Sys"
-wine reg add "$CFGSYS_KEY" /v "PROTSHELL" /t REG_SZ /d "C:\\OS2\\PMSHELL.EXE C:\\OS2\\OS2.INI C:\\OS2\\OS2SYS.INI %SystemRoot%\\system32\\cmd.exe" /f >/dev/null
+"$WINE_BIN" reg add "$CFGSYS_KEY" /v "PROTSHELL" /t REG_SZ /d "C:\\OS2\\PMSHELL.EXE C:\\OS2\\OS2.INI C:\\OS2\\OS2SYS.INI %SystemRoot%\\system32\\cmd.exe" /f >/dev/null
 
-# 6. Also update the Global PATH of Windows/Wine to include C:\OS2, C:\OS2\DLL e syswow64
-echo "Checking global PATH of system using Wine's registry..."
+# 6. Update Global PATH of Windows/Wine to include C:\OS2, C:\OS2\DLL and syswow64
+echo "Checking global system PATH using Wine's registry..."
 WIN_ENV_KEY="HKLM\\System\\CurrentControlSet\\Control\\Session Manager\\Environment"
-RAW_LINE=$(wine reg query "$WIN_ENV_KEY" /v Path 2>/dev/null | tr -d '\r' | grep -i "REG_.*SZ")
+RAW_LINE=$("$WINE_BIN" reg query "$WIN_ENV_KEY" /v Path 2>/dev/null | tr -d '\r' | grep -i "REG_.*SZ" || true)
 
 CURRENT_PATH=$(printf '%s' "$RAW_LINE" | sed -E 's/^.*REG_(EXPAND_)?SZ[[:space:]]+//')
 
@@ -99,7 +99,6 @@ NEW_PATH="$CURRENT_PATH"
 UPDATED=0
 
 for dir in "C:\\OS2" "C:\\OS2\\DLL" "C:\\OS2\\SYSTEM" "C:\\windows\\syswow64"; do
-    # -F força texto literal (evita que \w em \windows seja tratado como regex!)
     if ! printf ';%s;' "$NEW_PATH" | grep -Fqi ";$dir;"; then
         NEW_PATH="$NEW_PATH;$dir"
         UPDATED=1
@@ -107,10 +106,15 @@ for dir in "C:\\OS2" "C:\\OS2\\DLL" "C:\\OS2\\SYSTEM" "C:\\windows\\syswow64"; d
 done
 
 if [ "$UPDATED" -eq 1 ]; then
-    wine reg add "$WIN_ENV_KEY" /v Path /t REG_EXPAND_SZ /d "$NEW_PATH" /f
+    "$WINE_BIN" reg add "$WIN_ENV_KEY" /v Path /t REG_EXPAND_SZ /d "$NEW_PATH" /f >/dev/null
     echo "  [OK] Global PATH updated"
 else
-    echo "  [OK] Global PATH already created"
+    echo "  [OK] Global PATH already configured"
+fi
+
+# Flush registry changes to disk
+if [ -x "$WINESERVER_BIN" ]; then
+    "$WINESERVER_BIN" -w
 fi
 
 echo "Wine-OS/2 Setup Completed!"
