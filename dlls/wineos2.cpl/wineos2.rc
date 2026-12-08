@@ -5,27 +5,95 @@
 
 #include <windef.h>
 #include <winuser.h>
+#include <commctrl.h>
 
 /* Icon ID for the Control Panel item */
 1 ICON "wineos2.ico"
 
-/* Dialog Layout template matching standard Wine control panel applets */
-100 DIALOG 0, 0, 260, 180
+STRINGTABLE
+BEGIN
+    100 "Wine-OS/2"
+END
+
+/* Main Container Dialog with Tab Control */
+100 DIALOG 0, 0, 310, 240
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Wine-OS/2 Subsystem Configuration"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    GROUPBOX        "Emulated Environment Properties", -1, 10, 10, 240, 75
-    LTEXT           "OS/2 Version:", -1, 20, 25, 60, 10
-    EDITTEXT        101, 90, 23, 60, 12, ES_AUTOHSCROLL
-    LTEXT           "Machine Mode:", -1, 20, 42, 60, 10
-    EDITTEXT        102, 90, 40, 60, 12, ES_AUTOHSCROLL
-    LTEXT           "(1 = Protected Mode Ring 3 Enforced)", -1, 155, 42, 90, 10, WS_DISABLED
-
-    GROUPBOX        "Dynamic Relocation Mappings", -1, 10, 90, 240, 55
-    LTEXT           "OS2LibPath:", -1, 20, 105, 50, 10
-    EDITTEXT        103, 20, 118, 220, 12, ES_AUTOHSCROLL
-
-    DEFPUSHBUTTON   "Save", IDOK, 140, 155, 50, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 200, 155, 50, 14
+    CONTROL         "", 1000, "SysTabControl32", WS_TABSTOP, 8, 8, 294, 202
+    PUSHBUTTON      "Launch winecfg (Drives)...", 1001, 8, 217, 105, 14
+    DEFPUSHBUTTON   "OK", IDOK, 194, 217, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 252, 217, 50, 14
 END
+
+/* Tab 0: System & Config.Sys */
+101 DIALOG 12, 24, 286, 180
+STYLE WS_CHILD | WS_VISIBLE | DS_CONTROL
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX        "Kernel & Execution Mode", -1, 4, 4, 278, 64
+    LTEXT           "OS/2 Version:", -1, 12, 20, 62, 10
+    EDITTEXT        201, 78, 18, 55, 12, ES_AUTOHSCROLL
+    LTEXT           "(Hex, e.g. 0000140A)", -1, 140, 20, 120, 10, WS_DISABLED
+
+    LTEXT           "Machine Mode:", -1, 12, 36, 62, 10
+    EDITTEXT        202, 78, 34, 55, 12, ES_AUTOHSCROLL
+    LTEXT           "(1 = Protected Mode Ring 3)", -1, 140, 36, 125, 10, WS_DISABLED
+
+    LTEXT           "Max Threads:", -1, 12, 51, 62, 10
+    EDITTEXT        203, 78, 49, 55, 12, ES_AUTOHSCROLL | ES_NUMBER
+
+    GROUPBOX        "Virtual CONFIG.SYS Directives", -1, 4, 74, 278, 98
+    LTEXT           "LIBPATH (DLL Search Order):", -1, 12, 88, 150, 10
+    EDITTEXT        204, 12, 100, 262, 12, ES_AUTOHSCROLL
+
+    LTEXT           "PROTSHELL (User Shell):", -1, 12, 122, 150, 10
+    EDITTEXT        205, 12, 134, 262, 12, ES_AUTOHSCROLL
+END
+
+/* Tab 1: Environment Variables */
+102 DIALOG 12, 24, 286, 180
+STYLE WS_CHILD | DS_CONTROL
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX        "Subsystem Environment Block (HKLM\\...\\Environment)", -1, 4, 4, 278, 168
+
+    LTEXT           "PATH:", -1, 12, 22, 50, 10
+    EDITTEXT        301, 65, 20, 209, 12, ES_AUTOHSCROLL
+
+    LTEXT           "DPATH:", -1, 12, 46, 50, 10
+    EDITTEXT        302, 65, 44, 209, 12, ES_AUTOHSCROLL
+
+    LTEXT           "HELP:", -1, 12, 70, 50, 10
+    EDITTEXT        303, 65, 68, 209, 12, ES_AUTOHSCROLL
+
+    LTEXT           "BOOKSHELF:", -1, 12, 94, 50, 10
+    EDITTEXT        304, 65, 92, 209, 12, ES_AUTOHSCROLL
+
+    LTEXT           "TMP:", -1, 12, 118, 50, 10
+    EDITTEXT        305, 65, 116, 209, 12, ES_AUTOHSCROLL
+
+    LTEXT           "Note: Changes apply to newly launched OS/2 processes.", -1, 12, 148, 250, 10, WS_DISABLED
+END
+
+/* Tab 2: OS2.INI & Extra Registry Keys Inspector */
+103 DIALOG 12, 24, 286, 180
+STYLE WS_CHILD | DS_CONTROL
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Registry Hive:", -1, 6, 8, 50, 10
+    COMBOBOX        401, 58, 6, 175, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "Refresh", 402, 238, 5, 42, 14
+
+    CONTROL         "", 403, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 6, 24, 274, 112
+
+    GROUPBOX        "Add / Update Entry", -1, 4, 138, 278, 38
+    LTEXT           "Name:", -1, 10, 154, 24, 10
+    EDITTEXT        404, 35, 152, 72, 12, ES_AUTOHSCROLL
+    LTEXT           "Value:", -1, 112, 154, 24, 10
+    EDITTEXT        405, 137, 152, 78, 12, ES_AUTOHSCROLL
+    PUSHBUTTON      "Set", 406, 219, 151, 26, 14
+    PUSHBUTTON      "Del", 407, 248, 151, 28, 14
+END
+
