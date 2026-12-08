@@ -230,8 +230,9 @@ extern uint32_t os2_Dos32QueryAppType(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32OpenMuxWaitSem(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32QueryMuxWaitSem(CPU386_STATE *cpu);
 
-
-
+extern uint32_t os2_Dos32LoadModule(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryProcAddr(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32FreeModule(CPU386_STATE *cpu);
 
 /* Helper to map standard OS/2 console handles to NT native handles */
 static inline HANDLE map_os2_handle_to_nt(ULONG hFile) {
@@ -491,6 +492,9 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("DOSCALLS", 304, "DOSFREEMEM",                 os2_Dos32FreeMem);
         pfnRegister32("DOSCALLS", 311, "DOSCREATETHREAD",            os2_Dos32CreateThread);
         pfnRegister32("DOSCALLS", 312, "DOSGETINFOBLOCKS",           os2_Dos32GetInfoBlocks);
+        pfnRegister32("DOSCALLS", 318, "DOSLOADMODULE",              os2_Dos32LoadModule);
+        pfnRegister32("DOSCALLS", 321, "DOSQUERYPROCADDR",           os2_Dos32QueryProcAddr);
+        pfnRegister32("DOSCALLS", 322, "DOSFREEMODULE",              os2_Dos32FreeModule);
         pfnRegister32("DOSCALLS", 323, "DOSQUERYAPPTYPE",            os2_Dos32QueryAppType);
         pfnRegister32("DOSCALLS", 324, "DOSCREATEEVENTSEM",          os2_Dos32CreateEventSem);
         pfnRegister32("DOSCALLS", 325, "DOSOPENEVENTSEM",            os2_Dos32OpenEventSem);

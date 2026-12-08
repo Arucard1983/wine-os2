@@ -606,18 +606,21 @@ uint32_t os2_Dos32DeleteMuxWaitSem(CPU386_STATE *cpu) {
 
 uint32_t os2_Dos32OpenMuxWaitSem(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
-    return os2_DosOpenMuxWaitSem((PCSZ)(uintptr_t)args, (PULONG)(uintptr_t)args);
+    return os2_DosOpenMuxWaitSem(
+        (PCSZ)(uintptr_t)args[0], (PULONG)(uintptr_t)args[1]
+    );
 }
 
 uint32_t os2_Dos32QueryMuxWaitSem(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return os2_DosQueryMuxWaitSem(
-        args,                          /* hmux */
-        (PULONG)(uintptr_t)args,       /* pcSemRec */
-                                  (PSEMRECORD)(uintptr_t)args,   /* pSemRec */
-                                  (PULONG)(uintptr_t)args        /* pflAttr */
+        args[0],                          /* hmux */
+        (PULONG)(uintptr_t)args[1],       /* pcSemRec */
+        (PSEMRECORD)(uintptr_t)args[2],   /* pSemRec */
+        (PULONG)(uintptr_t)args[3]        /* pflAttr */
     );
 }
+
 
 
 /* =========================================================================

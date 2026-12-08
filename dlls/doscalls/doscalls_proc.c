@@ -86,10 +86,74 @@ APIRET CDECL os2_DosExecPgm(char* pObjname, ULONG cbObjname, ULONG execFlags,
 /* DosQueryAppType (#323) */
 APIRET CDECL os2_DosQueryAppType(const char* pszName, PULONG pFlags) {
     if (!pszName || !pFlags) return 87; /* ERROR_INVALID_PARAMETER */
-        /* 0x0002 = FAPPTYP_WINDOWCOMPAT (pode correr numa janela VIO) */
+        /* 0x0002 = FAPPTYP_WINDOWCOMPAT (can happen on VIO window) */
         *pFlags = 0x0002;
     return NO_ERROR;
 }
+
+typedef uint32_t (CDECL *PFN_wineos2_dyn_load_module)(const char* mod_name, uint32_t* out_hmod);
+typedef uint32_t (CDECL *PFN_wineos2_dyn_query_proc_addr)(uint32_t hmod, uint32_t ordinal, const char* proc_name, uint32_t* out_addr);
+
+/* DosLoadModule (#318) */
+APIRET CDECL os2_DosLoadModule(char* pszName, ULONG cbName, const char* pszModname, PULONG phmod) {
+    HMODULE hCore;
+    PFN_wineos2_dyn_load_module pfnDynLoad;
+    uint32_t loaded_hmod = 0;
+    uint32_t rc;
+
+    if (!pszModname || !phmod) return 87; /* ERROR_INVALID_PARAMETER */
+
+        hCore = GetModuleHandleA(NULL);
+    pfnDynLoad = hCore ? (PFN_wineos2_dyn_load_module)GetProcAddress(hCore, "wineos2_dyn_load_module") : NULL;
+    if (!pfnDynLoad) return 2; /* ERROR_FILE_NOT_FOUND */
+
+        rc = pfnDynLoad(pszModname, &loaded_hmod);
+    if (rc == 0) {
+        *phmod = (ULONG)loaded_hmod;
+        return NO_ERROR;
+    }
+
+    if (pszName && cbName > 0) {
+        size_t len = strlen(pszModname);
+        if (len >= cbName) len = cbName - 1;
+        memcpy(pszName, pszModname, len);
+        pszName[len] = '\0';
+    }
+    return (APIRET)rc;
+}
+
+/* DosQueryProcAddr (#321) */
+APIRET CDECL os2_DosQueryProcAddr(ULONG hmod, ULONG ordinal, const char* pszName, PVOID* ppfn) {
+    HMODULE hCore;
+    PFN_wineos2_dyn_query_proc_addr pfnDynQuery;
+    uint32_t resolved_addr = 0;
+    uint32_t rc;
+
+    if (!ppfn || hmod == 0) return 87; /* ERROR_INVALID_PARAMETER */
+
+        hCore = GetModuleHandleA(NULL);
+    pfnDynQuery = hCore ? (PFN_wineos2_dyn_query_proc_addr)GetProcAddress(hCore, "wineos2_dyn_query_proc_addr") : NULL;
+    if (!pfnDynQuery) return 127; /* ERROR_PROC_NOT_FOUND */
+
+        rc = pfnDynQuery((uint32_t)hmod, (uint32_t)ordinal, pszName, &resolved_addr);
+    if (rc == 0) {
+        *ppfn = (PVOID)(uintptr_t)resolved_addr;
+        return NO_ERROR;
+    }
+    return (APIRET)rc;
+}
+
+/* DosFreeModule (#322) */
+APIRET CDECL os2_DosFreeModule(ULONG hmod) {
+    if (hmod == 0) return 6; /* ERROR_INVALID_HANDLE */
+
+        /* Win32 subsystem DLLs have handles below 0x80000000; native OS/2 DLLs stay cached until exit */
+        if (hmod < 0x80000000U) {
+            FreeLibrary((HMODULE)(uintptr_t)hmod);
+        }
+        return NO_ERROR;
+}
+
 
 /* ========================================================================
  * 16-BIT EMULATED CORES (NE Subsystem Process Marshalling)
@@ -157,7 +221,32 @@ uint32_t os2_Dos32ExecPgm(CPU386_STATE *cpu) {
 uint32_t os2_Dos32QueryAppType(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return os2_DosQueryAppType(
-        (const char *)(uintptr_t)args, /* pszName */
-                               (PULONG)(uintptr_t)args       /* pFlags */
+        (const char *)(uintptr_t)args[0], /* pszName */
+                               (PULONG)(uintptr_t)args[1]        /* pFlags */
     );
+}
+
+uint32_t os2_Dos32LoadModule(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosLoadModule(
+        (char *)(uintptr_t)args[0],       /* pszName */
+                             args[1],                          /* cbName */
+                             (const char *)(uintptr_t)args[2], /* pszModname */
+                             (PULONG)(uintptr_t)args[3]        /* phmod */
+    );
+}
+
+uint32_t os2_Dos32QueryProcAddr(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosQueryProcAddr(
+        args[0],                          /* hmod */
+        args[1],                          /* ordinal */
+        (const char *)(uintptr_t)args[2], /* pszName */
+                                (PVOID *)(uintptr_t)args[3]       /* ppfn */
+    );
+}
+
+uint32_t os2_Dos32FreeModule(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosFreeModule(args[0]);    /* hmod */
 }

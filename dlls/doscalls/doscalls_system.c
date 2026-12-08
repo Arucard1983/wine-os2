@@ -14,25 +14,62 @@
 #include "wineos2_286cpu.h"
 #include "wineos2_386cpu.h"
 
-#define WINEOS2_REG_ENV "Software\\Wine\\WineOS2\\Environment"
+#define WINEOS2_REG_ENV    "Software\\Wine\\WineOS2\\Environment"
+#define WINEOS2_REG_CFGSYS "Software\\Wine\\WineOS2\\Config.Sys"
 
 /* Calling from main the virtual interrupt dispatch table */
 extern OS2_IDT_ENTRY* virtual_idt;
 
-/* Internal helper routing method to pull registry settings variables dynamically */
-static BOOL read_wineos2_reg_string(const char* value_name, char* out_buf, DWORD buf_size) {
+/* Helper to read string values (REG_SZ or REG_EXPAND_SZ) from any WineOS2 subkey */
+static BOOL read_wineos2_reg_string(const char* subkey, const char* value_name, char* out_buf, DWORD buf_size) {
     HKEY hKey;
-    DWORD type;
-    LONG res;
+    DWORD type = 0;
+    char raw_buf[4096];
+    DWORD raw_size = sizeof(raw_buf);
 
-    res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, WINEOS2_REG_ENV, 0, KEY_READ, &hKey);
-    if (res != ERROR_SUCCESS) return FALSE;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return FALSE;
+    }
 
-    res = RegQueryValueExA(hKey, value_name, NULL, &type, (LPBYTE)out_buf, &buf_size);
+    LONG res = RegQueryValueExA(hKey, value_name, NULL, &type, (LPBYTE)raw_buf, &raw_size);
     RegCloseKey(hKey);
 
-    return (res == ERROR_SUCCESS && type == REG_SZ);
+    if (res != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) {
+        return FALSE;
+    }
+
+    raw_buf[sizeof(raw_buf) - 1] = '\0';
+    if (type == REG_EXPAND_SZ) {
+        ExpandEnvironmentStringsA(raw_buf, out_buf, buf_size);
+    } else {
+        lstrcpynA(out_buf, raw_buf, buf_size);
+    }
+    return TRUE;
 }
+
+/* Helper to read DWORD or numeric string values from Config.Sys */
+static DWORD read_wineos2_reg_dword(const char* subkey, const char* value_name, DWORD def_val) {
+    HKEY hKey;
+    DWORD type = 0, val = def_val, size = sizeof(DWORD);
+    char str_buf[64];
+
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+        if (RegQueryValueExA(hKey, value_name, NULL, &type, (LPBYTE)&val, &size) == ERROR_SUCCESS && type == REG_DWORD) {
+            RegCloseKey(hKey);
+            return val;
+        }
+        size = sizeof(str_buf);
+        if (RegQueryValueExA(hKey, value_name, NULL, &type, (LPBYTE)str_buf, &size) == ERROR_SUCCESS && type == REG_SZ) {
+            RegCloseKey(hKey);
+            return (DWORD)strtoul(str_buf, NULL, 10);
+        }
+        RegCloseKey(hKey);
+    }
+    return def_val;
+}
+
+
+
 
 /* =========================================================================
  * ENVIRONMENT, CODEPAGE & COUNTRY INFO (#226, #291, #323)
@@ -108,43 +145,25 @@ APIRET CDECL os2_DosUnsetExceptionHandler(PVOID pERegRec) {
     return NO_ERROR;
 }
 
-
-
-
 APIRET CDECL os2_DosGetVersion(PULONG pVersion) {
-    HKEY hKey;
-    DWORD type;
-    DWORD version_val = 0x0000140A; /* Default fallback value: OS/2 2.1 (Major 20, Minor 10) */
-    DWORD size = sizeof(version_val);
-    LONG res;
+    char ver_str[32];
+    ULONG version_val = 0x0000140A; /* Default: OS/2 2.1 (Major 20, Minor 10) */
 
     if (!pVersion) return 87; /* ERROR_INVALID_PARAMETER */
 
-        res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, WINEOS2_REG_ENV, 0, KEY_READ, &hKey);
-    if (res == ERROR_SUCCESS) {
-        res = RegQueryValueExA(hKey, "OS2Version", NULL, &type, (LPBYTE)&version_val, &size);
-        RegCloseKey(hKey);
-    }
+        if (read_wineos2_reg_string(WINEOS2_REG_CFGSYS, "OS2Version", ver_str, sizeof(ver_str))) {
+            version_val = (ULONG)strtoul(ver_str, NULL, 16);
+        } else {
+            version_val = read_wineos2_reg_dword(WINEOS2_REG_CFGSYS, "OS2Version", 0x0000140A);
+        }
 
-    *pVersion = version_val;
+        *pVersion = version_val;
     return NO_ERROR;
 }
 
 APIRET CDECL os2_DosGetMachineMode(PBYTE pMode) {
-    HKEY hKey;
-    DWORD type;
-    DWORD mode_val = 1; /* 1 = MODE_PROTECTED. Absolutely correct for a Ring 3 environment */
-    DWORD size = sizeof(mode_val);
-    LONG res;
-
     if (!pMode) return 87; /* ERROR_INVALID_PARAMETER */
-
-        res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, WINEOS2_REG_ENV, 0, KEY_READ, &hKey);
-    if (res == ERROR_SUCCESS) {
-        res = RegQueryValueExA(hKey, "OS2MachineMode", NULL, &type, (LPBYTE)&mode_val, &size);
-        RegCloseKey(hKey);
-    }
-
+        DWORD mode_val = read_wineos2_reg_dword(WINEOS2_REG_CFGSYS, "OS2MachineMode", 1);
     *pMode = (BYTE)mode_val;
     return NO_ERROR;
 }
@@ -154,23 +173,73 @@ APIRET CDECL os2_DosQuerySysInfo(ULONG iStart, ULONG iLast, PVOID pData, ULONG c
 
     if (!pData || cbData < sizeof(ULONG)) return 87;
 
-    /* Loop and populate individual matching property indices over memory data arrays */
     for (ULONG i = iStart; i <= iLast; i++) {
         ULONG idx = i - iStart;
         if ((idx + 1) * sizeof(ULONG) > cbData) break;
 
         switch (i) {
-            case 1:  /* QSV_MAX_PATH_LENGTH limit layout parameter configuration setup mapping */
+            case 1:  /* QSV_MAX_PATH_LENGTH */
                 pulData[idx] = 260;
                 break;
-            case 2:  /* QSV_NUMPROCESSORS allocation parameters metric mappings */
-                pulData[idx] = 1; /* Default to single core topology templates for stability */
+            case 2:  /* QSV_MAX_TEXT_SESSIONS */
+                pulData[idx] = 16;
                 break;
-            case 4:  /* QSV_PROCESS_ID context index tracking */
-                pulData[idx] = GetCurrentProcessId();
+            case 3:  /* QSV_MAX_PM_SESSIONS */
+                pulData[idx] = 16;
                 break;
-            case 5:  /* QSV_THREAD_ID tracking index context */
-                pulData[idx] = GetCurrentThreadId();
+            case 4:  /* QSV_MAX_VDM_SESSIONS */
+                pulData[idx] = 16;
+                break;
+            case 5:  /* QSV_BOOT_DRIVE (3 = C:) */
+                pulData[idx] = 3;
+                break;
+            case 6:  /* QSV_DYN_PRI_VARIATION */
+                pulData[idx] = 1;
+                break;
+            case 7:  /* QSV_MAX_WAIT */
+                pulData[idx] = read_wineos2_reg_dword(WINEOS2_REG_CFGSYS, "MAXWAIT", 3);
+                break;
+            case 8:  /* QSV_MIN_SLICE */
+                pulData[idx] = 32;
+                break;
+            case 9:  /* QSV_MAX_SLICE */
+                pulData[idx] = 248;
+                break;
+            case 10: /* QSV_PAGE_SIZE */
+                pulData[idx] = 4096;
+                break;
+            case 11: /* QSV_VERSION_MAJOR */ {
+                ULONG ver = 0x140A;
+                os2_DosGetVersion(&ver);
+                pulData[idx] = (ver >> 8) & 0xFF;
+                break;
+            }
+            case 12: /* QSV_VERSION_MINOR */ {
+                ULONG ver = 0x140A;
+                os2_DosGetVersion(&ver);
+                pulData[idx] = ver & 0xFF;
+                break;
+            }
+            case 13: /* QSV_VERSION_REVISION */
+                pulData[idx] = 0;
+                break;
+            case 14: /* QSV_MS_COUNT (Uptime in ms) */
+                pulData[idx] = GetTickCount();
+                break;
+            case 17: /* QSV_TOTPHYSMEM */
+                pulData[idx] = 512 * 1024 * 1024;
+                break;
+            case 18: /* QSV_TOTRESMEM */
+                pulData[idx] = 64 * 1024 * 1024;
+                break;
+            case 19: /* QSV_TOTAVAILMEM */
+                pulData[idx] = 448 * 1024 * 1024;
+                break;
+            case 20: /* QSV_MAXPRMEM */
+                pulData[idx] = read_wineos2_reg_dword(WINEOS2_REG_CFGSYS, "VIRTUALADDRESSLIMIT", 512) * 1024 * 1024;
+                break;
+            case 26: /* QSV_NUMPROCESSORS */
+                pulData[idx] = 1;
                 break;
             default:
                 pulData[idx] = 0;
@@ -181,27 +250,37 @@ APIRET CDECL os2_DosQuerySysInfo(ULONG iStart, ULONG iLast, PVOID pData, ULONG c
 }
 
 APIRET CDECL os2_DosSearchPath(ULONG flags, const char* pszPathRef, const char* pszFilename, PBYTE pBuf, ULONG cbBuf) {
-    /* FIX: Restored to a valid 2KB string buffer array to prevent stack corruption */
-    char path_env[2048] = { 0 };
+    char path_env[4096] = { 0 };
 
     if (!pszFilename || !pBuf || cbBuf == 0) return 87;
 
-    /* Execute system lookups referencing OS2LibPath global variables maps */
-    if (flags & 0x02) { /* SEARCH_CUR_DIRECTORY / LibPath reference parameters flag */
-        if (!read_wineos2_reg_string("OS2LibPath", path_env, sizeof(path_env))) {
-            /* FIX: Replaced banned strncpy with safe canonical snprintf */
-            snprintf(path_env, sizeof(path_env), "C:\\OS2\\DLL;.");
+    if (flags & 0x02) { /* SEARCH_ENVIRONMENT: pszPathRef is an env var name (e.g. "PATH", "DPATH") */
+        if (pszPathRef && _stricmp(pszPathRef, "LIBPATH") == 0) {
+            if (!read_wineos2_reg_string(WINEOS2_REG_CFGSYS, "LIBPATH", path_env, sizeof(path_env))) {
+                snprintf(path_env, sizeof(path_env), ".;C:\\OS2\\DLL;C:\\OS2\\SYSTEM");
+            }
+        } else if (pszPathRef) {
+            if (GetEnvironmentVariableA(pszPathRef, path_env, sizeof(path_env)) == 0) {
+                read_wineos2_reg_string(WINEOS2_REG_ENV, pszPathRef, path_env, sizeof(path_env));
+            }
         }
     } else if (pszPathRef) {
-        /* Extract environment array targets directly off arbitrary named string variables */
-        /* FIX: Replaced banned strncpy with safe canonical snprintf */
+        /* Direct semicolon-separated path string */
         snprintf(path_env, sizeof(path_env), "%s", pszPathRef);
     }
 
-    /* Offload actual processing operations back to Win32 search engines layers */
-    DWORD res = SearchPathA(path_env[0] ? path_env : NULL, pszFilename, NULL, cbBuf, (char*)pBuf, NULL);
+    /* Bit 0 (SEARCH_CUR_DIRECTORY = 0x01): prepend ".;" if requested */
+    char final_search_path[4200];
+    if (flags & 0x01) {
+        snprintf(final_search_path, sizeof(final_search_path), ".;%s", path_env);
+    } else {
+        snprintf(final_search_path, sizeof(final_search_path), "%s", path_env);
+    }
+
+    DWORD res = SearchPathA(final_search_path[0] ? final_search_path : NULL, pszFilename, NULL, cbBuf, (char*)pBuf, NULL);
     return (res > 0 && res < cbBuf) ? NO_ERROR : 2; /* ERROR_FILE_NOT_FOUND */
 }
+
 
 APIRET CDECL os2_DosSetVec(ULONG vecNum, PVOID pHandler, PVOID pPrevHandler) {
     printf("[DOSCALLS] DosSetVec with %u interrupt.\n",vecNum);

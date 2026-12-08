@@ -49,6 +49,9 @@
 304 cdecl DosFreeMem(ptr) os2_DosFreeMem
 311 cdecl DosCreateThread(ptr ptr long long long) os2_DosCreateThread
 312 cdecl DosGetInfoBlocks(ptr ptr) os2_DosGetInfoBlocks
+318 cdecl DosLoadModule(ptr long ptr ptr) os2_DosLoadModule
+321 cdecl DosQueryProcAddr(long long ptr ptr) os2_DosQueryProcAddr
+322 cdecl DosFreeModule(long) os2_DosFreeModule
 323 cdecl DosQueryAppType(ptr ptr) os2_DosQueryAppType
 324 cdecl DosCreateEventSem(ptr ptr long long) os2_DosCreateEventSem
 325 cdecl DosOpenEventSem(ptr ptr) os2_DosOpenEventSem
@@ -170,6 +173,9 @@
 20304 cdecl Dos32FreeMem(ptr) os2_Dos32FreeMem
 20311 cdecl Dos32CreateThread(ptr) os2_Dos32CreateThread
 20312 cdecl Dos32GetInfoBlocks(ptr) os2_Dos32GetInfoBlocks
+20318 cdecl Dos32LoadModule(ptr) os2_Dos32LoadModule
+20321 cdecl Dos32QueryProcAddr(ptr) os2_Dos32QueryProcAddr
+20322 cdecl Dos32FreeModule(ptr) os2_Dos32FreeModule
 20323 cdecl Dos32QueryAppType(ptr) os2_Dos32QueryAppType
 20324 cdecl Dos32CreateEventSem(ptr) os2_Dos32CreateEventSem
 20325 cdecl Dos32OpenEventSem(ptr) os2_Dos32OpenEventSem

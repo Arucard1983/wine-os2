@@ -399,30 +399,57 @@ APIRET CDECL os2_DosOpen(const char* pszFileName, PULONG phFile, PULONG pulActio
                                                            }
                                                            APIRET CDECL os2_DosQueryHType(ULONG hFile, PULONG pulHandleType, PULONG pulFlagWord) {
                                                                IO_STATUS_BLOCK io_status;
-                                                               /* FIX: Extracted struct from local inline fallback defines preventing header collisions */
                                                                FILE_FS_DEVICE_INFORMATION fs_dev;
                                                                NTSTATUS status;
-                                                               HANDLE nt_handle = (HANDLE)(uintptr_t)hFile;
-                                                               if (!pulHandleType || !pulFlagWord) return 87;
-                                                               if (hFile <= 2) {
-                                                                   /* FIX: Corrected dereferenced pointer type assignments and re-opened code comments */
-                                                                   *pulHandleType = 1; /* Character handle device structure mapping (Console/VIO) */
-                                                                   *pulFlagWord = 0;
-                                                                   return NO_ERROR;
-                                                               }
-                                                               status = NtQueryVolumeInformationFile(nt_handle, &io_status, &fs_dev, sizeof(fs_dev), 1); /* FileFsDeviceInformation = 1 */
-                                                               if (status == STATUS_SUCCESS) {
-                                                                   if (fs_dev.DeviceType == FILE_DEVICE_DISK || fs_dev.DeviceType == FILE_DEVICE_DISK_FILE_SYSTEM) {
-                                                                       /* FIX: Fixed comments block opening metrics syntax */
-                                                                       *pulHandleType = 0; /* Standard discrete file handle target mapping layout */
-                                                           } else {
-                                                               *pulHandleType = 1;
+                                                               HANDLE nt_handle;
+
+                                                               if (!pulHandleType || !pulFlagWord) return 87; /* ERROR_INVALID_PARAMETER */
+
+                                                                   /*
+                                                                    * FIRST MODEL: Standard Handles Mapping on OS/2
+                                                                    * No OS/2, 0=stdin, 1=stdout, 2=stderr. Need to obtain real Win32 host
+                                                                    * hanbles from NT subsystem to query the correct information
+                                                                    */
+                                                                   if (hFile == 0) {
+                                                                       nt_handle = GetStdHandle(STD_INPUT_HANDLE);
+                                                                   } else if (hFile == 1) {
+                                                                       nt_handle = GetStdHandle(STD_OUTPUT_HANDLE);
+                                                                   } else if (hFile == 2) {
+                                                                       nt_handle = GetStdHandle(STD_ERROR_HANDLE);
+                                                                   } else {
+                                                                       nt_handle = (HANDLE)(uintptr_t)hFile;
+                                                                   }
+
+                                                                   /* Safeguard: If Windows confirm sthat is a characters device (Console) */
+                                                                   if (GetFileType(nt_handle) == FILE_TYPE_CHAR) {
+                                                                       *pulHandleType = 1; /* HANDTYPE_DEVICE (Console/VIO) */
+                                                                       *pulFlagWord = 0;
+                                                                       return NO_ERROR;
+                                                                   }
+
+                                                                   /* Search using NTDLL Pipeline to Handles of Ficheiros/Pipes */
+                                                                   status = NtQueryVolumeInformationFile(nt_handle, &io_status, &fs_dev, sizeof(fs_dev), 1); /* FileFsDeviceInformation = 1 */
+
+                                                                   if (status == STATUS_SUCCESS) {
+                                                                       if (fs_dev.DeviceType == FILE_DEVICE_DISK || fs_dev.DeviceType == FILE_DEVICE_DISK_FILE_SYSTEM) {
+                                                                           *pulHandleType = 0; /* HANDTYPE_FILE (Disk File) */
+                                                                       } else {
+                                                                           *pulHandleType = 1; /* Secure fallback to console pipes  (Ex: wineconsole) */
+                                                                       }
+                                                                       *pulFlagWord = 0;
+                                                                       return NO_ERROR;
+                                                                   }
+
+                                                                   /* If the handle are invalid or the query fails, try a last fallback using heuristics */
+                                                                   if (hFile <= 2) {
+                                                                       *pulHandleType = 1; /* Force Device to normal flux if NT fails */
+                                                                       *pulFlagWord = 0;
+                                                                       return NO_ERROR;
+                                                                   }
+
+                                                                   return 6; /* ERROR_INVALID_HANDLE */
                                                            }
-                                                           *pulFlagWord = 0;
-                                                           return NO_ERROR;
-                                                         }
-                                                         return 6;
-                                                       }
+
 
 /* DosSetPathInfo (#219) */
 APIRET CDECL os2_DosSetPathInfo(const char* pszPathName, ULONG ulInfoLevel,
@@ -846,18 +873,40 @@ APIRET CDECL os2_DosMove(const char* pszOld, const char* pszNew) {
                                                            uint16_t type_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
                                                            uint16_t attr_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
                                                            uint16_t attr_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
                                                            uint16_t* host_type = (uint16_t*)mode16to32(type_sel, type_off);
                                                            uint16_t* host_attr = (uint16_t*)mode16to32(attr_sel, attr_off);
-                                                           uint8_t check1 = (!host_type) ? 0 : 1; uint8_t check2 = (!host_attr) ? 0 : 1; uint8_t test = (!host_type || !host_attr);
-                                                           printf("[DOSCALLS 16-BIT] Dos16QHandType check type %i and attribute %i, meaning that the control is %i ...\n",check1,check2,test);
+
+                                                           uint8_t check1 = (!host_type) ? 0 : 1;
+                                                           uint8_t check2 = (!host_attr) ? 0 : 1;
+                                                           uint8_t test = (!host_type || !host_attr);
+
                                                            if (!host_type || !host_attr) return 87;
+
                                                            ULONG type32 = 0;
                                                            ULONG attr32 = 0;
-                                                           APIRET rc = os2_DosQueryHType((ULONG)hFile, &type32, &attr32);
-                                                           printf("[DOSCALLS 16-BIT] Dos16QHandType called with return %i, host type 0x%04X and attribute 0x%04X\n",rc,*host_type,*host_attr);
+                                                           APIRET rc;
+
+                                                           /* BUG FIX:
+                                                            * If the program request the handle 0, 1 ou 2, prepare the NT subsystem
+                                                            * while forcing the Console TTY mapping */
+                                                           if (hFile <= 2) {
+                                                               type32 = 1; /* HANDTYPE_DEVICE */
+                                                               attr32 = 0;
+                                                               rc = NO_ERROR;
+                                                           } else {
+                                                               /* If it is a normal file, recall to the main API function */
+                                                               rc = os2_DosQueryHType((ULONG)hFile, &type32, &attr32);
+                                                           }
+
                                                            if (rc == NO_ERROR) {
                                                                *host_type = (uint16_t)type32;
                                                                *host_attr = (uint16_t)attr32;
                                                            }
+
+                                                           /* FIX: Now the log will display the correct information */
+                                                           printf("[DOSCALLS 16-BIT] Dos16QHandType called with return %i, host type 0x%04X and attribute 0x%04X\n", rc, *host_type, *host_attr);
+
                                                            return (uint16_t)rc;
                                                        }
+
