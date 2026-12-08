@@ -8,10 +8,32 @@
 
 #include <stdint.h>
 
-/* 
- * Sets up the dynamic flat environment metrics and retrieves 
- * the 32-bit Process Information Block (PIB) simulation address.
+/*
+ * Parsed representation of HKLM\Software\Wine\WineOS2\Config.Sys
+ * Accessible by DOSCALLS (DosQuerySysInfo) and the LX/NE module loader.
+ */
+typedef struct {
+    char     libpath[4096];
+    char     protshell[1024];
+    char     runworkplace[1024];
+    uint32_t threads;
+    uint32_t maxwait;
+    uint32_t virtual_address_limit;
+    int      protectonly;
+} OS2_CONFIG_SYS;
+
+/* Global configuration instance initialized during environment setup */
+extern OS2_CONFIG_SYS g_os2_config_sys;
+
+/*
+ * Sets up the dynamic flat environment metrics, loads Config.Sys directives,
+ * and retrieves the 32-bit Process Information Block (PIB) simulation address.
  */
 int wineos2_setup_lx_environment(uint32_t* out_pib_ptr);
+/*
+ * Searches for and loads an OS/2 subsystem DLL using g_os2_config_sys.libpath.
+ * Falls back to standard Win32 LoadLibraryA and optionally DOSCALLS.DLL.
+ */
+HMODULE wineos2_load_os2_module(const char* mod_name, int fallback_to_doscalls);
 
 #endif /* __WINE_WINEOS2_ENV_H */

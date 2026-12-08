@@ -13,6 +13,7 @@
 
 #include "os2types.h"
 #include "wineos2_286cpu.h"
+#include "wineos2_env.h"
 
 #pragma pack(push, 1)
 
@@ -136,19 +137,16 @@ void wineos2_build_module_cache(FILE* file, uint32_t ne_base, void* ne_header_pt
         char dll_filename[256];
         snprintf(dll_filename, sizeof(dll_filename), "%s.DLL", global_module_cache[i]);
 
-        /* Load the OS/2 DLL from memory */
-        HMODULE hSubsystem = LoadLibraryA(dll_filename);
-        if (!hSubsystem) {
-            // If fails to lad the specific DLL  (ex: NLS.DLL), defaults to DOSCALLS
-            hSubsystem = LoadLibraryA("DOSCALLS.DLL");
-        }
-
         /* Clean names to uppercase and strip extensions for robust cross-matching */
         for (uint8_t j = 0; j < len; j++) {
             global_module_cache[i][j] = (char)toupper((unsigned char)global_module_cache[i][j]);
         }
         char *dot = strchr(global_module_cache[i], '.');
         if (dot) *dot = '\0';
+
+        /* Load the OS/2 DLL following g_os2_config_sys.libpath order */
+        wineos2_load_os2_module(global_module_cache[i], 1);
+
     }
     free(mod_offsets);
 }
@@ -215,9 +213,12 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
                        target.module_index, resolved_dll_name, target_ordinal_val, is_additive);
                 fflush(stdout);
 
-                resolved_selector = wineos2_get_callgate_selector(resolved_dll_name, target_ordinal_val);
-                if (resolved_selector != 0) {
+                if (wineos2_native_get_export16_by_ordinal(resolved_dll_name, target_ordinal_val, &resolved_selector, &internal_offset)) {
                     target_valid = 1;
+                } else {
+                    resolved_selector = wineos2_get_callgate_selector(resolved_dll_name, target_ordinal_val);
+                    internal_offset = 0x0000;
+                    if (resolved_selector != 0) target_valid = 1;
                 }
             }
             fseek(file, item_start_pos + 8, SEEK_SET);
@@ -240,9 +241,12 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
                        target.module_index, resolved_dll_name, func_name, is_additive);
                 fflush(stdout);
 
-                resolved_selector = wineos2_get_callgate_selector_by_name(resolved_dll_name, func_name);
-                if (resolved_selector != 0) {
+                if (wineos2_native_get_export16_by_name(resolved_dll_name, func_name, &resolved_selector, &internal_offset)) {
                     target_valid = 1;
+                } else {
+                    resolved_selector = wineos2_get_callgate_selector_by_name(resolved_dll_name, func_name);
+                    internal_offset = 0x0000;
+                    if (resolved_selector != 0) target_valid = 1;
                 }
             }
             fseek(file, item_start_pos + 8, SEEK_SET);
@@ -286,7 +290,7 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
                     *(uint16_t*)patch_address = resolved_selector;
                 }
                 else if (pure_source_type == 3) { /* 16:16 Far Pointer (CallGate) */
-                    *(uint16_t*)patch_address = 0x0000;
+                    *(uint16_t*)patch_address = internal_offset;
                     *(uint16_t*)(patch_address + 2) = resolved_selector;
                 }
                 else if (pure_source_type == 5) { /* 16-bit Offset */

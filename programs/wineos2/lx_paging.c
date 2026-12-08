@@ -12,6 +12,8 @@
 #include <string.h>
 
 #include "os2types.h"
+#include "wineos2_env.h"
+#include "wineos2_nativedll.h"
 #include "wineos2_386cpu.h"
 
 #pragma pack(push, 1)
@@ -275,13 +277,10 @@ void lx_build_module_cache(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* lx_
         char dll_filename[256];
         snprintf(dll_filename, sizeof(dll_filename), "%s.DLL", lx_module_cache[i]);
 
-        /* Load the OS/2 DLL from memory */
-        HMODULE hSubsystem = LoadLibraryA(dll_filename);
-        if (!hSubsystem) {
-            // If fails to lad the specific DLL  (ex: NLS.DLL), defaults to DOSCALLS
-            hSubsystem = LoadLibraryA("DOSCALLS.DLL");
-        }
+        /* Load the OS/2 DLL following g_os2_config_sys.libpath order */
+        wineos2_load_os2_module(lx_module_cache[i], 1);
         printf("[LX Loader] Imported Module [%u]: %s\n", i + 1, lx_module_cache[i]);
+
     }
 }
 
@@ -468,10 +467,15 @@ int wineos2_resolve_lx_fixups(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* 
                     else { uint16_t o16 = 0; fread(&o16, 2, 1, file); ord = o16; }
 
                     const char* mod_name = lx_get_cached_module(mod_idx);
-                    resolved_target_addr = wineos2_get_syscall32_trampoline(mod_name, ord);
-
-                    printf("[LX Loader] Import Link -> Obj %u Page %u : (%s.DLL #%u) -> Trampoline 0x%08X\n",
-                           obj_idx + 1, p + 1, mod_name, ord, resolved_target_addr);
+                    resolved_target_addr = wineos2_native_get_export_by_ordinal(mod_name, ord);
+                    if (resolved_target_addr != 0) {
+                        printf("[LX Loader] Native DLL Link -> Obj %u Page %u : (%s.DLL #%u) -> Direct 0x%08X\n",
+                               obj_idx + 1, p + 1, mod_name, ord, resolved_target_addr);
+                    } else {
+                        resolved_target_addr = wineos2_get_syscall32_trampoline(mod_name, ord);
+                        printf("[LX Loader] Subsystem Link -> Obj %u Page %u : (%s.DLL #%u) -> Trampoline 0x%08X\n",
+                               obj_idx + 1, p + 1, mod_name, ord, resolved_target_addr);
+                    }
                 }
                 else if (target_type == 0x02) {
                     /* Imported by Name */
@@ -494,10 +498,16 @@ int wineos2_resolve_lx_fixups(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* 
                     fseek(file, saved_pos, SEEK_SET);
 
                     const char* mod_name = lx_get_cached_module(mod_idx);
-                    resolved_target_addr = wineos2_get_syscall32_trampoline_by_name(mod_name, proc_name);
+                    resolved_target_addr = wineos2_native_get_export_by_name(mod_name, proc_name);
+                    if (resolved_target_addr != 0) {
+                        printf("[LX Loader] Native DLL Name -> Obj %u Page %u : (%s.DLL %s) -> Direct 0x%08X\n",
+                               obj_idx + 1, p + 1, mod_name, proc_name, resolved_target_addr);
+                    } else {
+                        resolved_target_addr = wineos2_get_syscall32_trampoline_by_name(mod_name, proc_name);
+                        printf("[LX Loader] Subsystem Name -> Obj %u Page %u : (%s.DLL %s) -> Trampoline 0x%08X\n",
+                               obj_idx + 1, p + 1, mod_name, proc_name, resolved_target_addr);
+                    }
 
-                    printf("[LX Loader] Import Name -> Obj %u Page %u : (%s.DLL %s) -> Trampoline 0x%08X\n",
-                           obj_idx + 1, p + 1, mod_name, proc_name, resolved_target_addr);
                 }
                 else if (target_type == 0x03) {
                     /* Internal Entry Table Reference */

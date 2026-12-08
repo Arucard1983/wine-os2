@@ -15,6 +15,7 @@
 #include "wineos2_286cpu.h"
 #include "wineos2_386cpu.h"
 #include "wineos2_env.h"
+#include "wineos2_nativedll.h"
 
 /* ENFORCED FIX: Centralized global memory allocation instance for the shared virtual LDT and IDT */
 OS2_LDT_ENTRY virtual_ldt[LDT_MAX_ENTRIES];
@@ -105,6 +106,62 @@ uint32_t wineos2_get_syscall32_trampoline_by_name(const char* mod_name, const ch
     }
     return 0;
 }
+
+__declspec(dllexport) uint32_t CDECL wineos2_dyn_load_module(const char* mod_name, uint32_t* out_hmod) {
+    if (!mod_name || !out_hmod) return 87; /* ERROR_INVALID_PARAMETER */
+
+        /* 1. Tenta carregar como DLL nativa OS/2 (LX/NE) ou subsistema Wine via LIBPATH */
+        HMODULE hWinMod = wineos2_load_os2_module(mod_name, 0);
+
+    OS2_NATIVE_MODULE* nat = wineos2_native_find_module(mod_name);
+    if (nat) {
+        *out_hmod = nat->hmod;
+        return 0; /* NO_ERROR */
+    }
+    if (hWinMod) {
+        *out_hmod = (uint32_t)(uintptr_t)hWinMod;
+        return 0; /* NO_ERROR */
+    }
+    return 2; /* ERROR_FILE_NOT_FOUND */
+}
+
+__declspec(dllexport) uint32_t CDECL wineos2_dyn_query_proc_addr(
+    uint32_t hmod, uint32_t ordinal, const char* proc_name, uint32_t* out_addr)
+{
+    if (!out_addr) return 87;
+
+    /* 1. Search on native OS/2 loaded (hmod >= 0x80000000) */
+    OS2_NATIVE_MODULE* mod = wineos2_native_find_by_hmod(hmod);
+    if (mod) {
+        uint32_t addr = (proc_name && proc_name[0] != '\0')
+        ? wineos2_native_get_export_by_name(mod->mod_name, proc_name)
+        : wineos2_native_get_export_by_ordinal(mod->mod_name, ordinal);
+        if (addr != 0) {
+            *out_addr = addr;
+            return 0;
+        }
+        return 127; /* ERROR_PROC_NOT_FOUND */
+    }
+
+    /* 2. Search on 32-bit DLLs trampolines of Wine Subsystem (DOSCALLS, etc.) */
+    char mod_base[MAX_PATH] = {0};
+    if (GetModuleFileNameA((HMODULE)(uintptr_t)hmod, mod_base, sizeof(mod_base)) > 0) {
+        char* fname = strrchr(mod_base, '\\');
+        fname = fname ? (fname + 1) : mod_base;
+        char* dot = strchr(fname, '.');
+        if (dot) *dot = '\0';
+
+        uint32_t tramp = (proc_name && proc_name[0] != '\0')
+        ? wineos2_get_syscall32_trampoline_by_name(fname, proc_name)
+        : wineos2_get_syscall32_trampoline(fname, ordinal);
+        if (tramp != 0) {
+            *out_addr = tramp;
+            return 0;
+        }
+    }
+    return 127; /* ERROR_PROC_NOT_FOUND */
+}
+
 
 
 /* Forward declarations for the loader components */
@@ -607,6 +664,7 @@ int main(int argc, char *argv[]) {
         printf("Error: Unknown architecture signature (%c%c).\n", magic_sig[0], magic_sig[1]);
     }
     printf("==================================================\n");
+    wineos2_native_free_all();
     wineos2_free_module_cache();
     fclose(file);
     return 0;
