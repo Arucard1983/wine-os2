@@ -35,18 +35,20 @@ APIRET CDECL os2_KbdCharIn(PKBDKEYINFO pkbci, ULONG fWait, HKBD hkbd) {
 
     memset(pkbci, 0, sizeof(KBDKEYINFO));
 
-    if (fWait == 0) { /* IO_NOWAIT */
-        DWORD events = 0;
-        GetNumberOfConsoleInputEvents(hInput, &events);
-        if (events == 0) return NO_ERROR;
-    }
+    while (1) {
+        if (fWait == 0) {
+            DWORD events = 0;
+            GetNumberOfConsoleInputEvents(hInput, &events);
+            if (events == 0) return NO_ERROR;
+        }
 
-    while (ReadConsoleInputA(hInput, &ir, 1, &read) && read > 0) {
+        if (!ReadConsoleInputA(hInput, &ir, 1, &read) || read == 0) break;
+
         if (ir.EventType == KEY_EVENT && ir.Event.KeyEvent.bKeyDown) {
-            pkbci->chChar = ir.Event.KeyEvent.uChar.AsciiChar;
-            pkbci->chScan = ir.Event.KeyEvent.wVirtualScanCode;
-            pkbci->time   = GetTickCount();
-            /* mapping Shift/Ctrl/Alt status when needed */
+            pkbci->chChar   = ir.Event.KeyEvent.uChar.AsciiChar;
+            pkbci->chScan   = ir.Event.KeyEvent.wVirtualScanCode;
+            pkbci->fbStatus = 0x40; /* KBDTRF_FINAL_CHAR_IN */
+            pkbci->time     = GetTickCount();
             if (ir.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED) pkbci->fsState |= 0x0002;
             return NO_ERROR;
         }
@@ -99,6 +101,34 @@ APIRET CDECL os2_KbdFlushBuffer(HKBD hkbd) {
         return NO_ERROR;
     }
     return 444;
+}
+
+/* KbdPeek (#22) - Non-destructive keyboard buffer peek */
+APIRET CDECL os2_KbdPeek(PKBDKEYINFO pkbci, HKBD hkbd) {
+    HANDLE hInput = GetStdHandle(STD_INPUT_HANDLE);
+    INPUT_RECORD ir[16];
+    DWORD events_read = 0;
+
+    if (hkbd != 0) return 439; /* ERROR_KBD_INVALID_HANDLE */
+        if (!pkbci) return 87;     /* ERROR_INVALID_PARAMETER */
+
+            memset(pkbci, 0, sizeof(KBDKEYINFO));
+
+    if (!PeekConsoleInputA(hInput, ir, 16, &events_read) || events_read == 0) {
+        return NO_ERROR; /* fbStatus = 0x00 (no character available) */
+    }
+
+    for (DWORD i = 0; i < events_read; i++) {
+        if (ir[i].EventType == KEY_EVENT && ir[i].Event.KeyEvent.bKeyDown) {
+            pkbci->chChar   = ir[i].Event.KeyEvent.uChar.AsciiChar;
+            pkbci->chScan   = ir[i].Event.KeyEvent.wVirtualScanCode;
+            pkbci->fbStatus = 0x40; /* KBDTRF_FINAL_CHAR_IN */
+            pkbci->time     = GetTickCount();
+            if (ir[i].Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED) pkbci->fsState |= 0x0002;
+            break;
+        }
+    }
+    return NO_ERROR;
 }
 
 /* =========================================================================
@@ -165,6 +195,17 @@ uint16_t os2_Kbd16FlushBuffer(CPU286_Context* ctx) {
     return (uint16_t)rc;
 }
 
+uint16_t os2_Kbd16Peek(CPU286_Context* ctx) {
+    uint16_t pInfo_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t pInfo_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t hkbd      = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
+    KBDKEYINFO* host_info = (KBDKEYINFO*)mode16to32(pInfo_sel, pInfo_off);
+    if (!host_info) return 87;
+
+    return (uint16_t)os2_KbdPeek(host_info, (HKBD)hkbd);
+}
+
 /* =========================================================================
  * 32-BIT EMULATED CORES (LX Subsystem Marshalling)
  * ========================================================================= */
@@ -192,6 +233,11 @@ uint32_t os2_Kbd32GetStatus(CPU386_STATE *cpu) {
 uint32_t os2_Kbd32FlushBuffer(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return os2_KbdFlushBuffer((HKBD)args[0]);
+}
+
+uint32_t os2_Kbd32Peek(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_KbdPeek((PKBDKEYINFO)(uintptr_t)args[0], (HKBD)args[1]);
 }
 
 /* =========================================================================
@@ -227,6 +273,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("KBDCALLS", 10, "KBDGETSTATUS",   6,  os2_Kbd16GetStatus);
         pfnRegister("KBDCALLS", 11, "KBDSETSTATUS",   6,  os2_Kbd16SetStatus);
         pfnRegister("KBDCALLS", 13, "KBDFLUSHBUFFER", 2,  os2_Kbd16FlushBuffer);
+        pfnRegister("KBDCALLS", 22, "KBDPEEK",        6,  os2_Kbd16Peek);
 
         /* 32-bit LX Syscalls (Official OS/2 KBDCALLS Ordinals) */
         pfnRegister32("KBDCALLS", 4,  "KBDCHARIN",      os2_Kbd32CharIn);
@@ -234,6 +281,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("KBDCALLS", 10, "KBDGETSTATUS",   os2_Kbd32GetStatus);
         pfnRegister32("KBDCALLS", 11, "KBDSETSTATUS",   os2_Kbd32SetStatus);
         pfnRegister32("KBDCALLS", 13, "KBDFLUSHBUFFER", os2_Kbd32FlushBuffer);
+        pfnRegister32("KBDCALLS", 22, "KBDPEEK",        os2_Kbd32Peek);
     }
     return TRUE;
 }
