@@ -298,6 +298,11 @@ static inline void* cpu286_decode_modrm(CPU286_Context* ctx, uint8_t modrm, uint
     /* Target segment resolution safety log */
     void* resolved_ptr = mode16to32(segment, offset);
     if (!resolved_ptr) {
+        printf("[DEBUG MODRM] CS:IP=%04X:%04X | seg_idx: %d (present=%d, limit=0x%04X) | offset: 0x%04X\n",
+               ctx->cs, ctx->ip, segment >> 3,
+               (segment >> 3 < LDT_MAX_ENTRIES) ? virtual_ldt[segment >> 3].present : 0,
+               (segment >> 3 < LDT_MAX_ENTRIES) ? virtual_ldt[segment >> 3].limit : 0,
+               offset);
         printf("[DEBUG MODRM] Fault details: segment index: %d | calculated offset: 0x%04X (BX: 0x%04X, disp16: 0x%04X)\n",
                segment >> 3, offset, ctx->bx, (uint16_t)disp16);
         return NULL;
@@ -585,7 +590,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
             uint8_t* dest = (((modrm >> 6) & 0x03) == 3) ? cpu286_get_reg8(ctx, modrm & 0x07) : (uint8_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
             if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                 printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x00 decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip - 2);
-                exit(139);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                return;
             }
             if (dest && src) {
                 uint32_t res = (uint32_t)*dest + *src;
@@ -602,7 +608,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
             uint8_t* dest = (((modrm >> 6) & 0x03) == 3) ? cpu286_get_reg8(ctx, modrm & 0x07) : (uint8_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
             if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                 printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x20 decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip - 2);
-                exit(139);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                return;
             }
             if (dest && src) {
                 *dest &= *src;
@@ -620,7 +627,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
             uint8_t* dest = (((modrm >> 6) & 0x03) == 3) ? cpu286_get_reg8(ctx, modrm & 0x07) : (uint8_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
             if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                 printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x28 decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip - 2);
-                exit(139);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                return;
             }
             if (dest && src) {
                 uint8_t dest_val = *dest;
@@ -650,7 +658,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
             uint8_t* dest = (((modrm >> 6) & 0x03) == 3) ? cpu286_get_reg8(ctx, modrm & 0x07) : (uint8_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
             if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                 printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x30 decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip - 2);
-                exit(139);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                return;
             }
             if (dest && src) {
                 *dest ^= *src;
@@ -670,7 +679,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
             uint8_t* dest = (((modrm >> 6) & 0x03) == 3) ? cpu286_get_reg8(ctx, modrm & 0x07) : (uint8_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
             if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                 printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x38 decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip - 2);
-                exit(139);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                return;
             }
             if (dest && src) {
                 uint32_t res = (uint32_t)*dest - *src;
@@ -702,7 +712,10 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                 uint8_t mod = (modrm >> 6) & 0x03;
                 uint8_t* src = cpu286_get_reg8(ctx, (modrm >> 3) & 0x07);
                 uint8_t* dest = (mod == 3) ? cpu286_get_reg8(ctx, modrm & 0x07) : (uint8_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
-
+                if ((((modrm >> 6) & 0x03) != 3) && !dest) {
+                    cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                    return;
+                }
                 if (dest && src) *dest = *src;
 
                 // Advance the number of advancing bytes and the 1-byte opcode itself
@@ -716,6 +729,10 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                 uint8_t mod = (modrm >> 6) & 0x03;
                 uint8_t* dest = cpu286_get_reg8(ctx, (modrm >> 3) & 0x07);
                 uint8_t* src = (mod == 3) ? cpu286_get_reg8(ctx, modrm & 0x07) : (uint8_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
+                if ((((modrm >> 6) & 0x03) != 3) && !dest) {
+                    cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                    return;
+                }
 
                 if (dest && src) *dest = *src;
 
@@ -787,8 +804,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     void* mem_ptr = cpu286_decode_modrm(ctx, modrm, &local_args);
 
                     if (!mem_ptr) {
-                        printf("[CPU TRAP] GPF(0) at Opcode 0xD8: Failure to decode ModR/M on memory\n");
-                        exit(139);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                        return;
                     }
 
                     float f32_val;
@@ -859,6 +876,10 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     }
                 } else {
                     void* mem_ptr = cpu286_decode_modrm(ctx, modrm, &local_args);
+                    if (!mem_ptr) {
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                        return;
+                    }
                     uint8_t mem_sub_op = (modrm >> 3) & 0x07;
                     switch (mem_sub_op) {
                         case 0: // FLD m64fp (Load 64-bit double from memory)
@@ -872,7 +893,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         case 2: // FST m64fp
                         case 3: // FSTP m64fp
                             if (mem_ptr) {
-                                memcpy(mem_ptr, &ctx->fpu_stack[ctx->fpu_top], 8);
+                                double f64_val = (double)ctx->fpu_stack[ctx->fpu_top];
+                                memcpy(mem_ptr, &f64_val, 8);
                                 if (mem_sub_op == 3) ctx->fpu_top = (ctx->fpu_top + 1) & 7;
                             }
                             break;
@@ -952,8 +974,6 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         ctx->env16.status_word  = 0x0000;
                         ctx->env16.tag_word     = 0xFFFF;
                         break;
-                        case 0xD0: /* FNOP - FPU No Operation */
-                            break;
                         case 0xF6: /* FDECSTP - Decrement Stack Pointer */
                             ctx->fpu_top = (ctx->fpu_top - 1) & 7;
                             break;
@@ -1085,6 +1105,12 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                             ctx->fpu_stack[ctx->fpu_top] = val;
                                             break;
                                         }
+                                        case 0xD0: case 0xD1: case 0xD2: case 0xD3:
+                                        case 0xD4: case 0xD5: case 0xD6: case 0xD7: { /* FST ST(i) (0xD0 = FNOP) */
+                                            int idx = (ctx->fpu_top + (modrm & 0x07)) & 7;
+                                            ctx->fpu_stack[idx] = ctx->fpu_stack[ctx->fpu_top];
+                                            break;
+                                        }
                                         case 0xD8: case 0xD9: case 0xDA: case 0xDB:
                                         case 0xDC: case 0xDD: case 0xDE: case 0xDF: { /* FSTPNCE st(i) */
                                             int idx = (ctx->fpu_top + (modrm & 0x07)) & 7;
@@ -1102,7 +1128,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                             void* mem_ptr = cpu286_decode_modrm(ctx, modrm, &local_args);
                                             if (!mem_ptr) {
                                                 printf("\n[CRITICAL GPF] Memory access violation during Opcode 0xD9 decoding\n");
-                                                exit(139);
+                                                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                                                return;
                                         }
                                         switch (mem_sub_op) {
                                             case 0: /* FLD m32fp */ {
@@ -1167,6 +1194,18 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     // 1. Reg-to-Reg operations (MOD == 11b)
                     if (modrm >= 0xC0) {
+                        if (modrm == 0xE0 || modrm == 0xE1 || modrm == 0xE4) {
+                            /* FNENI (0xE0), FNDISI (0xE1), FSETPM (0xE4) -> Treated as NOP on 80287+ */
+                            ctx->ip = ctx->ip + 2;
+                            break;
+                        }
+
+                        if (modrm == 0xE2) { /* FNCLEX (0xDB 0xE2) - Clear Floating-Point Exception Flags */
+                            ctx->env16.status_word &= ~0x80FF; /* Clears B (bit 15) and PE/UE/OE/ZE/DE/IE/SF (bits 0..7) */
+                            ctx->ip = ctx->ip + 2;
+                            break;
+                        }
+
                         if (modrm == 0xE4) { // FSETPM (Opcode 0xDB 0xE4) - 80287 Exclusive!
                             // No-OP on our Ring 3 emulator
                             ctx->ip = ctx->ip + 2;
@@ -1194,7 +1233,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     void* mem_ptr = cpu286_decode_modrm(ctx, modrm, &local_args);
                     if (!mem_ptr) {
                         printf("[CPU TRAP] GPF(0) on Opcode 0xDB: Memory failure\n");
-                        exit(139);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                        return;
                     }
 
                     switch (sub_op) {
@@ -1273,7 +1313,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     void* mem_ptr = cpu286_decode_modrm(ctx, modrm, &local_args);
                     if (!mem_ptr) {
                         printf("[GPF] Failed memory decode in 0xDA\n");
-                        exit(139);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                        return;
                     }
 
                     int32_t i32_val;
@@ -1361,7 +1402,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         void* mem_ptr = cpu286_decode_modrm(ctx, modrm, &local_args);
                         if (!mem_ptr) {
                             printf("[GPF] Failed memory decode in 0xDF\n");
-                            exit(139);
+                            cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                            return;
                         }
 
                         uint8_t mem_sub_op = (modrm >> 3) & 0x07;
@@ -1401,15 +1443,15 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                 break;
                             }
 
-                                    case 5: { // FBLD m80bcd - Load Packed BCD (10 bytes)
+                                    case 4: { // FBLD m80bcd - Load Packed BCD (10 bytes) [sub_op = 4]
                                         uint8_t* bcd_ptr = (uint8_t*)mem_ptr;
                                         long double result = 0.0L;
                                         long double power = 1.0L;
 
                                         for (int i = 0; i < 9; i++) {
                                             uint8_t byte = bcd_ptr[i];
-                                            int digit_high = byte & 0x0F;
-                                            int digit_low = (byte >> 4) & 0x0F;
+                                            int digit_low  = byte & 0x0F;
+                                            int digit_high = (byte >> 4) & 0x0F;
                                             result += digit_low * power;
                                             power *= 10.0L;
                                             result += digit_high * power;
@@ -1423,7 +1465,15 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                         break;
                                     }
 
-                                    case 7: { // FBSTP m80bcd - Store Packed BCD and Pop (10 bytes)
+                                    case 5: { // FILD m64int - Load 64-bit Signed Integer (8 bytes) [sub_op = 5]
+                                        int64_t i64_val = 0;
+                                        memcpy(&i64_val, mem_ptr, 8);
+                                        ctx->fpu_top = (ctx->fpu_top - 1) & 7;
+                                        ctx->fpu_stack[ctx->fpu_top] = (long double)i64_val;
+                                        break;
+                                    }
+
+                                    case 6: { // FBSTP m80bcd - Store Packed BCD and Pop (10 bytes) [sub_op = 6]
                                         long double value = ctx->fpu_stack[ctx->fpu_top];
                                         uint8_t bcd_res[10] = {0};
                                         long double round_value = rintl(value);
@@ -1447,6 +1497,33 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                         }
 
                                         memcpy(mem_ptr, bcd_res, 10);
+                                        ctx->fpu_top = (ctx->fpu_top + 1) & 7; // POP
+                                        break;
+                                    }
+
+
+                                    case 7: { // FISTP m64int - Store 64-bit Signed Integer and Pop (8 bytes) [sub_op = 7]
+                                        long double value = ctx->fpu_stack[ctx->fpu_top];
+                                        long double round_value;
+                                        uint16_t rc = (ctx->env16.control_word & 0x0C00) >> 10;
+
+                                        switch (rc) {
+                                            case 0: round_value = rintl(value);  break;
+                                            case 1: round_value = floorl(value); break;
+                                            case 2: round_value = ceill(value);  break;
+                                            case 3: round_value = truncl(value); break;
+                                        }
+
+                                        int64_t i64_val;
+                                        if (round_value < -9223372036854775808.0L || round_value >= 9223372036854775808.0L || isnan(round_value)) {
+                                            ctx->env16.status_word |= 0x0001; // #IE
+                                            i64_val = (int64_t)0x8000000000000000ULL;
+                                        } else {
+                                            if (round_value != value) ctx->env16.status_word |= 0x0020; // #P
+                                            i64_val = (int64_t)round_value;
+                                        }
+
+                                        memcpy(mem_ptr, &i64_val, 8);
                                         ctx->fpu_top = (ctx->fpu_top + 1) & 7; // POP
                                         break;
                                     }
@@ -1516,7 +1593,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         void* mem_ptr = cpu286_decode_modrm(ctx, modrm, &local_args);
                         if (!mem_ptr) {
                             printf("[GPF] Failed memory decode in 0xDE\n");
-                            exit(139);
+                            cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                            return;
                         }
 
                         int16_t i16_val;
@@ -1587,7 +1665,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                         if (!mem_ptr) {
                             printf("[CPU TRAP] GPF(0) on Opcode 0xDC: Memory failure\n");
-                            exit(139);
+                            cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                            return;
                         }
 
                         double f64_val;
@@ -1631,7 +1710,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                         printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x01 decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
                     if (dest && src) {
@@ -1654,7 +1733,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                         printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x21 decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
                     if (dest && src) {
@@ -1675,7 +1754,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if ((((modrm >> 6) & 0x03) != 3) && !src) {
                         printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x22 decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
                     if (dest && src) {
@@ -1695,7 +1774,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                         printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x31 decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
                     if (dest && src) {
@@ -1716,7 +1795,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if ((((modrm >> 6) & 0x03) != 3) && !reg_dest) {
                         printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x29 decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
                     if (reg_dest && reg_src) {
@@ -1747,7 +1826,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if ((((modrm >> 6) & 0x03) != 3) && !reg_dest) {
                         printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x39 decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
                     if (reg_dest && reg_src) {
@@ -1774,7 +1853,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                         printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x%02X decoding at CS:IP = %04X:%04X\n", opcode, ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
 
@@ -1911,7 +1990,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if (mod != 3 && !dest) {
                         printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x8C decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
 
@@ -1932,7 +2011,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if ((((modrm >> 6) & 0x03) != 3) && !src) {
                         printf("\n[CRITICAL GPF] Memory access violation during Opcode 0x8E decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
 
@@ -2098,7 +2177,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                             if ((((modrm >> 6) & 0x03) != 3) && !src_val) {
                                 printf("\n[CRITICAL GPF] Memory access violation during GRP6 decoding at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                                 return;
                             }
 
@@ -2191,7 +2270,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                             if ((((modrm >> 6) & 0x03) != 3) && !src_val) {
                                 printf("[CPU TRAP] #GP(0) LAR memory fault.\n");
-                                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                                 return;
                             }
 
@@ -2219,7 +2298,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                             if ((((modrm >> 6) & 0x03) != 3) && !src_val) {
                                 printf("[CPU TRAP] #GP(0) LSL memory fault.\n");
-                                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                                 return;
                             }
 
@@ -2344,7 +2423,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     if ((((modrm >> 6) & 0x03) != 3) && !resolved_mem) {
                         printf("\n[CRITICAL GPF] Memory Violation Access Opcode 0x%02X at CS:IP = %04X:%04X\n",
                                opcode, ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip); // INT 13 #GP
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
 
@@ -2388,7 +2467,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if (mod != 3 && reg_dest == NULL) {
                         printf("[CPU TRAP] #GP(0) with MOV Ev, Gv: Invalid Memory Target at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
 
@@ -2410,7 +2489,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if (mod != 3 && reg_src == NULL) {
                         printf("[CPU TRAP] #GP(0) at MOV Gv, Ev: Invalid Memory Host at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
 
@@ -2602,7 +2681,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                 }
 
                 /* =========================================================================
-                 * JMP ptr16:16 (Direct Far Jump)
+                 * JMP ptr16:16 (Direct Far Jump) - WITH CALLGATE SUPPORT
                  * ========================================================================= */
                 case 0xEA: {
                     uint16_t target_offset = 0;
@@ -2611,30 +2690,62 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     memcpy(&target_offset, args_ptr, 2);
                     memcpy(&target_selector, args_ptr + 2, 2);
 
-                    /* Intel Protected Mode: Far Jump to a Null Selector create a #GP(0) */
-                    if ((target_selector >> 3) == 0) {
-                        printf("\n[CPU TRAP] #GP(0): Fatal Null Segment Selector Far Jump em CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
+                    uint16_t ldt_index = target_selector >> 3;
+                    target_selector = (ldt_index << 3) | 3;
+
+                    /* Intel Protected Mode: Far Jump to a Null Selector triggers #GP(0) */
+                    if (ldt_index == 0) {
+                        printf("\n[CPU TRAP] #GP(0): Fatal Null Segment Selector Far Jump at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
                         cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
                         return;
                     }
 
-                    uint16_t ldt_index = target_selector >> 3;
                     if (ldt_index >= LDT_MAX_ENTRIES || !virtual_ldt[ldt_index].present) {
-                        printf("\n[CPU TRAP] #GP(Selector): Invalid Far Jump Selector or not present at CS:IP = %04X:%04X\n",
+                        printf("\n[CPU TRAP] #GP(0x%04X): Invalid Far Jump Selector or not present at CS:IP = %04X:%04X\n",
                                target_selector, ctx->cs, instruction_start_ip);
                         cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
                         return;
                     }
 
-                    /* Atomic update of CS:IP */
-                    ctx->cs = target_selector;
-                    ctx->ip = target_offset;
+                    /* CallGate Interception (Tail-call to OS/2 API) */
+                    if (virtual_ldt[ldt_index].type == LDT_TYPE_CALLGATE) {
+                        printf("[API TRACE] Far Jump (0xEA) intercepted to CallGate Selector: 0x%04X | %s Ordinal: %u\n",
+                               target_selector, virtual_ldt[ldt_index].mod_name, virtual_ldt[ldt_index].limit);
+                        fflush(stdout);
+
+                        if (virtual_ldt[ldt_index].wine_thunk) {
+                            uint16_t api_result = ((uint16_t(*)(CPU286_Context*))virtual_ldt[ldt_index].wine_thunk)(ctx);
+                            ctx->ax = api_result;
+                            if (api_result == 0) ctx->flags &= ~CF_MASK; else ctx->flags |= CF_MASK;
+
+                            /* Tail-call: pop caller's return CS:IP and clean Pascal arguments */
+                            uint16_t ret_ip = cpu286_pop16(ctx);
+                            uint16_t ret_cs = cpu286_pop16(ctx);
+                            ctx->sp += virtual_ldt[ldt_index].param_bytes;
+                            ctx->ip = ret_ip;
+                            ctx->cs = ret_cs;
+                        } else {
+                            printf("[API TRACE WARNING] Unimplemented OS/2 CallGate (0xEA): Selector 0x%04X\n", target_selector);
+                            ctx->ax = 182; /* ERROR_INVALID_STARTING_CODESEG */
+                            ctx->flags |= CF_MASK;
+                            uint16_t ret_ip = cpu286_pop16(ctx);
+                            uint16_t ret_cs = cpu286_pop16(ctx);
+                            ctx->sp += virtual_ldt[ldt_index].param_bytes;
+                            ctx->ip = ret_ip;
+                            ctx->cs = ret_cs;
+                        }
+                    } else {
+                        /* Normal Intersegment Jump */
+                        ctx->cs = target_selector;
+                        ctx->ip = target_offset;
+                    }
 
                     ctx->rep_prefix = 0;
                     ctx->seg_override = 0;
                     ctx->lock_prefix = 0;
                     return;
                 }
+
 
                 /* =========================================================================
                  * HARDWARE STACK OPERATIONS (POP Ev) - FIXED
@@ -2655,7 +2766,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if (mod != 3 && mem_target == NULL) {
                         printf("[CPU TRAP] #GP(0) at POP Ev: Invalid Memory Target at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
 
@@ -2681,7 +2792,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if ((((modrm >> 6) & 0x03) != 3) && !src) {
                         printf("[CPU TRAP] #GP(0) at ADD Gb, Eb: Invalid Memory Host at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
 
@@ -2715,7 +2826,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if ((((modrm >> 6) & 0x03) != 3) && !src) {
                         printf("[CPU TRAP] #GP(0) em SUB Gb, Eb: Invalid Memory Host at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
                     if (dest && src) {
@@ -2824,7 +2935,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if ((((modrm >> 6) & 0x03) != 3) && !src_ptr) {
                         printf("[CPU TRAP] #GP(0) at IMUL imm16: Invalid Host at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
 
@@ -2854,7 +2965,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     uint16_t* src_ptr = (((modrm >> 6) & 0x03) == 3) ? cpu286_get_reg16(ctx, modrm & 0x07) : (uint16_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
                     if ((((modrm >> 6) & 0x03) != 3) && !src_ptr) {
                         printf("[CPU TRAP] #GP(0) at IMUL imm8: Invalid Host at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
                     int16_t imm16_ext = (int16_t)(int8_t)(*local_args);
@@ -3113,36 +3224,36 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     return;
                 }
 
-
-
-        
         /* =========================================================================
-         * STRING MANIPULATION (MOVSB/MOVSW) - WITH PREFIX REP
+         * STRING MANIPULATION (MOVSB/MOVSW) - WITH PREFIX REP & FIXED SEG OVERRIDE
          * ========================================================================= */
         case 0xA4:   /* MOVSB */
         case 0xA5: { /* MOVSW */
             uint8_t prefix = ctx->rep_prefix;
 
-            /* Intel x86 specs6: If prefix REP is active but CX=0,
-             *               the instruction is ignored and not change SI/DI or memory. */
-            if (prefix == 0xF3 && ctx->cx == 0) {
-                ctx->ip++; /* Advance ony a single byte */
+            /* Intel x86 specs: If prefix REP is active but CX=0,
+             * the instruction is ignored and does not change SI/DI or memory. */
+            if ((prefix == 0xF3 || prefix == 0xF2) && ctx->cx == 0) {
+                ctx->ip++;
                 break;
             }
 
-            uint32_t count = (prefix == 0xF3) ? ctx->cx : 1;
+            uint32_t count = (prefix == 0xF3 || prefix == 0xF2) ? ctx->cx : 1;
             uint16_t size = (opcode == 0xA4) ? 1 : 2;
             uint32_t bytes_copied = 0;
 
+            /* Segment override applies to SOURCE (DS:SI), destination is ALWAYS ES:DI */
+            uint16_t src_seg = (ctx->seg_override != 0) ? ctx->seg_override : ctx->ds;
+
             for (uint32_t i = 0; i < count; i++) {
-                if ((ctx->ds >> 3) == 0 || ((ctx->seg_override ? ctx->seg_override : ctx->es) >> 3) == 0) {
+                if ((src_seg >> 3) == 0 || (ctx->es >> 3) == 0) {
                     printf("[CPU TRAP] #GP(0) at MOVS: Access using Null Selector at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
                     cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
                     return;
                 }
 
-                uint8_t* src_ptr = (uint8_t*)mode16to32(ctx->ds, ctx->si);
-                uint8_t* dest_ptr = (uint8_t*)mode16to32(ctx->seg_override ? ctx->seg_override : ctx->es, ctx->di);
+                uint8_t* src_ptr = (uint8_t*)mode16to32(src_seg, ctx->si);
+                uint8_t* dest_ptr = (uint8_t*)mode16to32(ctx->es, ctx->di);
 
                 if (!src_ptr || !dest_ptr) {
                     printf("[CPU TRAP] #GP(Selector) at MOVS: Limit Violation at SI=%04X, DI=%04X\n", ctx->si, ctx->di);
@@ -3154,19 +3265,22 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                 bytes_copied++;
 
                 if (IS_DF_SET(ctx)) {
-                    ctx->si -= size; ctx->di -= size;
+                    ctx->si -= size;
+                    ctx->di -= size;
                 } else {
-                    ctx->si += size; ctx->di += size;
+                    ctx->si += size;
+                    ctx->di += size;
                 }
             }
 
-            if (prefix == 0xF3) {
+            if (prefix == 0xF3 || prefix == 0xF2) {
                 ctx->cx -= (uint16_t)bytes_copied;
             }
 
-            ctx->ip++; /* String opcode had a single byte */
+            ctx->ip++; /* String opcode has a single byte */
             break;
         }
+
 
         /* =========================================================================
          * STRING MANIPULATION COMPARATORS (CMPSB/CMPSW)
@@ -3182,16 +3296,16 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
             }
 
             while (1) {
-                uint16_t segment_dest = ctx->seg_override ? ctx->seg_override : ctx->es;
+                uint16_t segment_src = (ctx->seg_override != 0) ? ctx->seg_override : ctx->ds;
 
-                if ((ctx->ds >> 3) == 0 || (segment_dest >> 3) == 0) {
+                if ((segment_src >> 3) == 0 || (ctx->es >> 3) == 0) {
                     printf("[CPU TRAP] #GP(0) at CMPS: Access using Null Selector at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
                     cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
                     return;
                 }
 
-                void* src_flat_ptr  = mode16to32(ctx->ds, ctx->si);
-                void* dest_flat_ptr = mode16to32(segment_dest, ctx->di);
+                void* src_flat_ptr  = mode16to32(segment_src, ctx->si);
+                void* dest_flat_ptr = mode16to32(ctx->es, ctx->di);
 
                 if (!src_flat_ptr || !dest_flat_ptr) {
                     printf("[CPU TRAP] #GP(Selector) at CMPS: Limit Violation at SI=%04X, DI=%04X\n", ctx->si, ctx->di);
@@ -3289,7 +3403,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
             if ((((modrm >> 6) & 0x03) != 3) && !src) {
                 printf("[CPU TRAP] #GP(0) at AND Gv, Ev: Invalid access at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                 return;
             }
 
@@ -3329,7 +3443,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
             if ((((modrm >> 6) & 0x03) != 3) && !src) {
                 printf("[CPU TRAP] #GP(0) at XOR Gb, Eb: Invalid access at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                 return;
             }
 
@@ -3352,7 +3466,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
             if ((((modrm >> 6) & 0x03) != 3) && !src) {
                 printf("[CPU TRAP] #GP(0) at OR Gb, Eb: Invalid access at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                 return;
             }
 
@@ -3380,7 +3494,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
             if ((((modrm >> 6) & 0x03) != 3) && !operand_ptr) {
                 printf("[CPU TRAP] #GP(0) at GRP3_16 (0xF7): Invalid memory at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                 return;
             }
 
@@ -3513,7 +3627,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
             if ((((modrm >> 6) & 0x03) != 3) && !operand_ptr) {
                 printf("[CPU TRAP] #GP(0) at GRP3_8 (0xF6): Invalid Memory at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                 return;
             }
 
@@ -3626,7 +3740,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
             if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                 printf("[CPU TRAP] #GP(0) with 16-bits Shift : Invalid Memory at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                 return;
             }
 
@@ -3904,7 +4018,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
             if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                 printf("[CPU TRAP] #GP(0) at XCHG Eb, Gb:  CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                 return;
             }
 
@@ -3930,7 +4044,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
             if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                 printf("[CPU TRAP] #GP(0) at OR Eb, Gb: Invalid memory Access at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                 return;
             }
 
@@ -3954,7 +4068,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
             if (mod != 3 && dest == NULL) {
                 printf("[CPU TRAP] #GP(0) at OR Ev, Gv: Invalid Memory Target CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                 return;
             }
 
@@ -3978,7 +4092,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
             if ((((modrm >> 6) & 0x03) != 3) && !src) {
                 printf("[CPU TRAP] #GP(0) at OR Gv, Ev: Invalid Host Memory at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                 return;
             }
 
@@ -4002,7 +4116,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
             if ((((modrm >> 6) & 0x03) != 3) && !src) {
                 printf("[CPU TRAP] #GP(0) at XOR Gv, Ev: Host Memory Invalid at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                 return;
             }
 
@@ -4083,7 +4197,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
             if ((((modrm >> 6) & 0x03) != 3) && !dest) {
                 printf("[CPU TRAP] #GP(0) at GRP2 Ev, ib (0xC1): Invalid Memory at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                 return;
             }
 
@@ -4304,7 +4418,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     /* Null Selector Protection */
                     if (ldt_index == 0) {
                         printf("[CPU TRAP] #GP(0): Fatal Null Segment Selector Far Call at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
 
@@ -4312,7 +4426,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     if (ldt_index >= LDT_MAX_ENTRIES || !virtual_ldt[ldt_index].present) {
                         printf("[CPU TRAP] #GP(0x%04X): Far Call Selector invalid or not present at CS:IP = %04X:%04X\n",
                                target_selector, ctx->cs, ctx->ip);
-                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
 
@@ -4368,8 +4482,44 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     memcpy(&target_offset, far_ptr_mem, 2);
                     memcpy(&target_selector, (uint8_t*)far_ptr_mem + 2, 2);
 
-                    ctx->ip = target_offset;
-                    ctx->cs = target_selector;
+                    uint16_t ldt_index = target_selector >> 3;
+                    target_selector = (ldt_index << 3) | 3;
+
+                    if (ldt_index == 0 || ldt_index >= LDT_MAX_ENTRIES || !virtual_ldt[ldt_index].present) {
+                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                        return;
+                    }
+
+                    if (virtual_ldt[ldt_index].type == LDT_TYPE_CALLGATE) {
+                        printf("[API TRACE] Far Jump intercepted to CallGate Selector: 0x%04X | %s Ordinal: %u\n",
+                               target_selector, virtual_ldt[ldt_index].mod_name, virtual_ldt[ldt_index].limit);
+                        fflush(stdout);
+
+                        if (virtual_ldt[ldt_index].wine_thunk) {
+                            uint16_t api_result = ((uint16_t(*)(CPU286_Context*))virtual_ldt[ldt_index].wine_thunk)(ctx);
+                            ctx->ax = api_result;
+                            if (api_result == 0) ctx->flags &= ~CF_MASK; else ctx->flags |= CF_MASK;
+
+                            /* Since it was JMP FAR (tail-call), return adress in on called stack! */
+                            uint16_t ret_ip = cpu286_pop16(ctx);
+                            uint16_t ret_cs = cpu286_pop16(ctx);
+                            ctx->sp += virtual_ldt[ldt_index].param_bytes;
+                            ctx->ip = ret_ip;
+                            ctx->cs = ret_cs;
+                        } else {
+                            printf("[API TRACE WARNING] Unimplemented OS/2 CallGate (JMP): Selector 0x%04X\n", target_selector);
+                            ctx->ax = 182;
+                            ctx->flags |= CF_MASK;
+                            uint16_t ret_ip = cpu286_pop16(ctx);
+                            uint16_t ret_cs = cpu286_pop16(ctx);
+                            ctx->sp += virtual_ldt[ldt_index].param_bytes;
+                            ctx->ip = ret_ip;
+                            ctx->cs = ret_cs;
+                        }
+                    } else {
+                        ctx->ip = target_offset;
+                        ctx->cs = target_selector;
+                    }
                     ctx->rep_prefix = 0; ctx->seg_override = 0; ctx->lock_prefix = 0;
                     return;
                 }
@@ -5104,6 +5254,11 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                 get_reg16_ptr(ctx, modrm & 0x07) :
                                 (uint16_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
 
+                                if (!src) {
+                                    cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
+                                    return;
+                                }
+
                                 /* 3. check source and target*/
                                 if (dest && src) {
                                     uint16_t dest_val, src_val;
@@ -5249,7 +5404,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                 uint8_t* dest = (mod == 3) ? cpu286_get_reg8(ctx, modrm & 0x07) : (uint8_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
 
                                 if (mod != 3 && !dest) {
-                                    cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                                    cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                                     return;
                                 }
 
@@ -5366,7 +5521,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                 uint8_t* dest = (((modrm >> 6) & 0x03) == 3) ? cpu286_get_reg8(ctx, modrm & 0x07) : (uint8_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
 
                                 if ((((modrm >> 6) & 0x03) != 3) && !dest) {
-                                    cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                                    cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                                     return;
                                 }
 
@@ -5541,7 +5696,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                 void* bounds_mem = cpu286_decode_modrm(ctx, modrm, &local_args);
 
                                 if (mod != 3 && !bounds_mem) {
-                                    cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                                    cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                                     return;
                                 }
 
@@ -5572,7 +5727,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                 uint16_t* dest_ptr = (((modrm >> 6) & 0x03) == 3) ? cpu286_get_reg16(ctx, modrm & 0x07) : (uint16_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
 
                                 if ((((modrm >> 6) & 0x03) != 3) && !dest_ptr) {
-                                    cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                                    cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                                     return;
                                 }
 
@@ -5606,7 +5761,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                 uint8_t* dest = (((modrm >> 6) & 0x03) == 3) ? cpu286_get_reg8(ctx, modrm & 0x07) : (uint8_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
 
                                 if ((((modrm >> 6) & 0x03) != 3) && !dest) {
-                                    cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                                    cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                                     return;
                                 }
 
@@ -5630,7 +5785,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                 uint16_t* dest = (((modrm >> 6) & 0x03) == 3) ? cpu286_get_reg16(ctx, modrm & 0x07) : (uint16_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
 
                                 if ((((modrm >> 6) & 0x03) != 3) && !dest) {
-                                    cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                                    cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                                     return;
                                 }
 
@@ -5814,7 +5969,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                     uint16_t* dest = (mod == 3) ? cpu286_get_reg16(ctx, modrm & 0x07) : (uint16_t*)cpu286_decode_modrm(ctx, modrm, &local_args);
 
                                     if (mod != 3 && !dest) {
-                                        cpu286_trigger_protected_exception(ctx, 0x0D, ctx->ip);
+                                        cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                                         return;
                                     }
 
