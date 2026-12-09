@@ -140,7 +140,7 @@ static ULONG msg_format_insert(const char* src_msg, ULONG src_len,
                                                                  }
 
                                                                  /* DosGetMessage (#4) */
-                                                                 APIRET CDECL os2_DosGetMessage(char** pTable, ULONG cTable, PBYTE pBuf, ULONG cbBuf,
+                                                                 APIRET CDECL os2_DosTrueGetMessage(char** pTable, ULONG cTable, PBYTE pBuf, ULONG cbBuf,
                                                                                                 ULONG msgnumber, const char* pszFileName, PULONG pcbMsg) {
                                                                      if (!pBuf || cbBuf == 0 || !pcbMsg) return 87;
                                                                      if (cTable > 9) return ERROR_MR_INV_IVCOUNT;
@@ -184,7 +184,7 @@ static ULONG msg_format_insert(const char* src_msg, ULONG src_len,
                                                                                                  * ========================================================================= */
 
                                                                                                 /* Dos16GetMessage (#4) - Pascal: (PCHAR* pTable, USHORT cTable, PBYTE pBuf, USHORT cbBuf, USHORT msgNum, PSZ pszFile, PUSHORT pcbMsg) -> 22 bytes */
-                                                                                                uint16_t os2_Dos16GetMessage(CPU286_Context* ctx) {
+                                                                                                uint16_t os2_Dos16TrueGetMessage(CPU286_Context* ctx) {
                                                                                                     uint16_t tbl_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 20);
                                                                                                     uint16_t tbl_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 18);
                                                                                                     uint16_t cTable   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 16);
@@ -204,7 +204,7 @@ static ULONG msg_format_insert(const char* src_msg, ULONG src_len,
                                                                                                     if (!host_buf || !host_pcb || cTable > 9) return 87;
 
                                                                                                     /* Convert 16:16 far pointer array pTable into flat host pointers */
-                                                                                                    char* flat_table = {0};
+                                                                                                    char* flat_table[9] = {0};
                                                                                                     if (tbl_sel && cTable > 0) {
                                                                                                         OS2_SEGPTR* tbl16 = (OS2_SEGPTR*)mode16to32(tbl_sel, tbl_off);
                                                                                                         if (tbl16) {
@@ -217,13 +217,13 @@ static ULONG msg_format_insert(const char* src_msg, ULONG src_len,
                                                                                                     }
 
                                                                                                     ULONG cbMsg32 = 0;
-                                                                                                    APIRET rc = os2_DosGetMessage(flat_table, (ULONG)cTable, host_buf, (ULONG)cbBuf, (ULONG)msgNum, host_file, &cbMsg32);
+                                                                                                    APIRET rc = os2_DosTrueGetMessage(flat_table, (ULONG)cTable, host_buf, (ULONG)cbBuf, (ULONG)msgNum, host_file, &cbMsg32);
                                                                                                     if (rc == NO_ERROR) *host_pcb = (uint16_t)cbMsg32;
                                                                                                     return (uint16_t)rc;
                                                                                                 }
 
                                                                                                 /* Dos16InsertMessage (#5) - Pascal: (PCHAR* pTable, USHORT cTable, PSZ pszMsg, USHORT cbMsg, PBYTE pBuf, USHORT cbBuf, PUSHORT pcbMsg) -> 22 bytes */
-                                                                                                uint16_t os2_Dos16InsertMessage(CPU286_Context* ctx) {
+                                                                                                uint16_t os2_Dos16InsMessage(CPU286_Context* ctx) {
                                                                                                     uint16_t tbl_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 20);
                                                                                                     uint16_t tbl_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 18);
                                                                                                     uint16_t cTable   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 16);
@@ -241,7 +241,7 @@ static ULONG msg_format_insert(const char* src_msg, ULONG src_len,
                                                                                                     uint16_t* host_pcb   = (uint16_t*)mode16to32(pcb_sel, pcb_off);
 
                                                                                                     if (!host_msg || !host_buf || !host_pcb || cTable > 9) return 87;
-                                                                                                    char* flat_table = {0};
+                                                                                                    char* flat_table[9] = {0};
                                                                                                     if (tbl_sel && cTable > 0) {
                                                                                                         OS2_SEGPTR* tbl16 = (OS2_SEGPTR*)mode16to32(tbl_sel, tbl_off);
                                                                                                         if (tbl16) {
@@ -270,33 +270,33 @@ static ULONG msg_format_insert(const char* src_msg, ULONG src_len,
                                                                                                  /* =========================================================================
                                                                                                   • * 32-BIT EMULATED CORES (LX Subsystem - _System Stack Marshalling)
                                                                                                   • ========================================================================= */
-                                                                                                 uint32_t os2_Dos32GetMessage(CPU386_STATE *cpu) {
+                                                                                                 uint32_t os2_Dos32TrueGetMessage(CPU386_STATE *cpu) {
                                                                                                      uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
-                                                                                                     return os2_DosGetMessage(
-                                                                                                         (char **)(uintptr_t)args,
-                                                                                                                              args,
-                                                                                                                              (PBYTE)(uintptr_t)args,
-                                                                                                                              args,
-                                                                                                                              args,
-                                                                                                                              (const char *)(uintptr_t)args,
-                                                                                                                              (PULONG)(uintptr_t)args
+                                                                                                     return os2_DosTrueGetMessage(
+                                                                                                         (char **)(uintptr_t)args[0],
+                                                                                                                              args[1],
+                                                                                                                              (PBYTE)(uintptr_t)args[2],
+                                                                                                                              args[3],
+                                                                                                                              args[4],
+                                                                                                                              (const char *)(uintptr_t)args[5],
+                                                                                                                              (PULONG)(uintptr_t)args[6]
                                                                                                      );
                                                                                                  }
                                                                                                  uint32_t os2_Dos32InsertMessage(CPU386_STATE *cpu) {
                                                                                                      uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
                                                                                                      return os2_DosInsertMessage(
-                                                                                                         (char **)(uintptr_t)args,
-                                                                                                                                 args,
-                                                                                                                                 (const char *)(uintptr_t)args,
-                                                                                                                                 args,
-                                                                                                                                 (PBYTE)(uintptr_t)args,
-                                                                                                                                 args,
-                                                                                                                                 (PULONG)(uintptr_t)args
+                                                                                                         (char **)(uintptr_t)args[0],
+                                                                                                                                 args[1],
+                                                                                                                                 (const char *)(uintptr_t)args[2],
+                                                                                                                                 args[3],
+                                                                                                                                 (PBYTE)(uintptr_t)args[4],
+                                                                                                                                 args[5],
+                                                                                                                                 (PULONG)(uintptr_t)args[6]
                                                                                                      );
                                                                                                  }
                                                                                                  uint32_t os2_Dos32PutMessage(CPU386_STATE *cpu) {
                                                                                                      uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
-                                                                                                     return os2_DosPutMessage(args, args, (PBYTE)(uintptr_t)args);
+                                                                                                     return os2_DosPutMessage(args[0], args[1], (PBYTE)(uintptr_t)args[2]);
                                                                                                  }
                                                                                                  /* =========================================================================
                                                                                                   • * SUBSYSTEM INITIALIZATION - AUTONOMOUS BOOTSTRAP PIPELINE
@@ -319,14 +319,16 @@ static ULONG msg_format_insert(const char* src_msg, ULONG src_len,
                                                                                                          if (pfnGetSyscall32) virtual_syscall32 = (OS2_SYSCALL32_ENTRY*)pfnGetSyscall32();
                                                                                                          pfnRegister32 = (PFN_wineos2_register_syscall32)GetProcAddress(hCore, "wineos2_register_syscall32");
                                                                                                          if (!pfnRegister32) return FALSE;
+
                                                                                                          /* 16-bit NE Callgates (Official MSG Ordinals) */
-                                                                                                         pfnRegister("MSG", 4, "DOSGETMESSAGE",    22, os2_Dos16GetMessage);
-                                                                                                         pfnRegister("MSG", 5, "DOSINSERTMESSAGE", 22, os2_Dos16InsertMessage);
-                                                                                                         pfnRegister("MSG", 6, "DOSPUTMESSAGE",    8,  os2_Dos16PutMessage);
+                                                                                                         pfnRegister("MSG", 1, "DOSPUTMESSAGE",    8,  os2_Dos16PutMessage);
+                                                                                                         pfnRegister("MSG", 2, "DOSTRUEGETMESSAGE",22, os2_Dos16TrueGetMessage);
+                                                                                                         pfnRegister("MSG", 3, "DOSINSERTMESSAGE", 22, os2_Dos16InsMessage);
+
                                                                                                          /* 32-bit LX Syscalls (Official MSG Ordinals) */
-                                                                                                         pfnRegister32("MSG", 4, "DOSGETMESSAGE",    os2_Dos32GetMessage);
-                                                                                                         pfnRegister32("MSG", 5, "DOSINSERTMESSAGE", os2_Dos32InsertMessage);
-                                                                                                         pfnRegister32("MSG", 6, "DOSPUTMESSAGE",    os2_Dos32PutMessage);
+                                                                                                         pfnRegister32("MSG", 4, "DOSINSERTMESSAGE", os2_Dos32InsertMessage);
+                                                                                                         pfnRegister32("MSG", 5, "DOSPUTMESSAGE",    os2_Dos32PutMessage);
+                                                                                                         pfnRegister32("MSG", 6, "DOSTRUEGETMESSAGE",    os2_Dos32TrueGetMessage);
                                                                                                          printf("[Msg] Autonomous 16/32-bit Message Subsystem registration completed.\n");
                                                                                                          fflush(stdout);
                                                                                                      }
