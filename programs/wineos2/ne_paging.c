@@ -184,7 +184,7 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
         uint32_t chain_safety_counter = 0;
         long item_start_pos = ftell(file);
 
-                if (fread(&base_item, sizeof(NE_RELOC_BASE), 1, file) != 1) break;
+        if (fread(&base_item, sizeof(NE_RELOC_BASE), 1, file) != 1) break;
         
         uint8_t pure_source_type = base_item.source_type & 0x0F;
         uint8_t pure_target_type = base_item.target_type & 0x03;
@@ -224,7 +224,7 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
             fseek(file, item_start_pos + 8, SEEK_SET);
         }
         else if (pure_target_type == 2) { /* IMPORTNAME */
-            NE_TARGET_ORDINAL target; /* target.ordinal é o offset na Imported Names Table */
+            NE_TARGET_ORDINAL target; /* target.ordinal is the offset on Imported Names Table */
             if (fread(&target, sizeof(NE_TARGET_ORDINAL), 1, file) == 1) {
                 const char* cached_name = wineos2_resolve_cached_module(target.module_index);
                 lstrcpynA(resolved_dll_name, cached_name, sizeof(resolved_dll_name));
@@ -250,6 +250,51 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
                 }
             }
             fseek(file, item_start_pos + 8, SEEK_SET);
+        }
+        else if (pure_target_type == 3) { /* OSFIXUP (Microsoft/IBM Floating-Point Fixups) */
+            uint16_t osfixup_type = 0;
+            uint16_t reserved_val = 0;
+            fread(&osfixup_type, sizeof(uint16_t), 1, file);
+            fread(&reserved_val, sizeof(uint16_t), 1, file);
+            fseek(file, item_start_pos + 8, SEEK_SET);
+
+            current_offset = base_item.offset;
+            chain_safety_counter = 0;
+
+            while (current_offset != 0xFFFF) {
+                if (current_offset >= 0x10000 || chain_safety_counter > 2048) break;
+                chain_safety_counter++;
+
+                uint8_t* patch_address = (uint8_t*)segment_memory + current_offset;
+                uint16_t next_offset   = *(uint16_t*)patch_address;
+
+                printf("[NE OSFIXUP] type=%u source_type=0x%02X offset=0x%04X (bytes: %02X %02X %02X)\n",
+                       osfixup_type, base_item.source_type, current_offset,
+                       (current_offset > 0) ? *(patch_address - 1) : 0,
+                       patch_address[0], patch_address[1]);
+
+                /* In Microsoft Fortran/C OS/2 1.x binaries with 80287 present:
+                 * The compiler emits: [0x9A] [next_off_lo] [next_off_hi] [0x00] [0x00]
+                 * where current_offset points to the 16:16 operand (1 byte after 0x9A).
+                 * Replacing the 5-byte CALL FAR with FWAIT + 4x NOP lets the 80287 execute directly! */
+                if (current_offset > 0 && *(patch_address - 1) == 0x9A) {
+                    *(patch_address - 1) = 0x9B; /* FWAIT */
+                    patch_address[0]     = 0x90; /* NOP */
+                    patch_address[1]     = 0x90; /* NOP */
+                    patch_address[2]     = 0x90; /* NOP */
+                    patch_address[3]     = 0x90; /* NOP */
+                } else if (patch_address[0] == 0x9A) {
+                    patch_address[0]     = 0x9B; /* FWAIT */
+                    patch_address[1]     = 0x90; /* NOP */
+                    patch_address[2]     = 0x90; /* NOP */
+                    patch_address[3]     = 0x90; /* NOP */
+                    patch_address[4]     = 0x90; /* NOP */
+                }
+
+                if (is_additive || next_offset == current_offset || next_offset == 0) break;
+                current_offset = next_offset;
+            }
+            continue;
         }
         else {
             fseek(file, item_start_pos + 8, SEEK_SET);
@@ -278,11 +323,19 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
                     *(uint16_t*)patch_address = resolved_selector;
                 }
                 else if (pure_source_type == 3) { /* 16:16 Far Pointer */
-                    *(uint16_t*)patch_address = internal_offset;
+                    if (is_additive) {
+                        *(uint16_t*)patch_address += internal_offset;
+                    } else {
+                        *(uint16_t*)patch_address = internal_offset;
+                    }
                     *(uint16_t*)(patch_address + 2) = resolved_selector;
                 }
                 else if (pure_source_type == 5) { /* 16-bit Offset */
-                    *(uint16_t*)patch_address = internal_offset;
+                    if (is_additive) {
+                        *(uint16_t*)patch_address += internal_offset;
+                    } else {
+                        *(uint16_t*)patch_address = internal_offset;
+                    }
                 }
             }
             else if (pure_target_type == 1 || pure_target_type == 2) { /* External DLL Reference */
@@ -290,18 +343,30 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
                     *(uint16_t*)patch_address = resolved_selector;
                 }
                 else if (pure_source_type == 3) { /* 16:16 Far Pointer (CallGate) */
-                    *(uint16_t*)patch_address = internal_offset;
+                    if (is_additive) {
+                        *(uint16_t*)patch_address += internal_offset;
+                    } else {
+                        *(uint16_t*)patch_address = internal_offset;
+                    }
                     *(uint16_t*)(patch_address + 2) = resolved_selector;
                 }
                 else if (pure_source_type == 5) { /* 16-bit Offset */
-                    *(uint16_t*)patch_address = internal_offset;
+                    if (is_additive) {
+                        *(uint16_t*)patch_address += internal_offset;
+                    } else {
+                        *(uint16_t*)patch_address = internal_offset;
+                    }
+                }
+                else {
+                    printf("[NE Reloc UNHANDLED] target_type=%d source_type=0x%02X offset=0x%04X -> sel=0x%04X:0x%04X\n",
+                           pure_target_type, base_item.source_type, current_offset, resolved_selector, internal_offset);
                 }
             }
 
             /* If it is NRADD (bit 2 of target_type), there is no list linked on memory! */
             if (is_additive) break;
 
-            if (next_offset == current_offset || next_offset == 0) break;
+            if (next_offset == 0xFFFF || next_offset == current_offset) break;
             current_offset = next_offset;
         }
     }

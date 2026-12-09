@@ -755,7 +755,7 @@ static void ne_parse_native_exports(FILE* file, uint32_t ne_base, NATIVE_NE_HEAD
                                                             uint32_t guard = 0;
                                                             while (cur_off != 0xFFFF && cur_off < 0x10000 && guard++ < 2048) {
                                                                 uint8_t* patch = (uint8_t*)seg_host_mem[i + 1] + cur_off;
-                                                                uint16_t next_off = (uint16_t)patch;
+                                                                uint16_t next_off = *(uint16_t*)patch;
                                                                 if (src_type == 2) {
                                                                     *(uint16_t*)patch = target_sel;
                                                                 } else if (src_type == 3) {

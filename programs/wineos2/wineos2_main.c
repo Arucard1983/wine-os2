@@ -62,6 +62,11 @@ __declspec(dllexport) uint32_t CDECL wineos2_register_syscall32(
     return 0;
 }
 
+static uint32_t CDECL unimplemented_os2_api32_stub(uint32_t* stack_args) {
+    printf("[OS/2 32-bit STUB] Unimplemented API called! Returning 0.\n");
+    return 0; /* NO_ERROR */
+}
+
 uint32_t wineos2_get_syscall32_trampoline(const char* mod_name, uint32_t ordinal) {
     char upper_mod[MAX_PATH];
     if (!mod_name) return 0;
@@ -78,7 +83,8 @@ uint32_t wineos2_get_syscall32_trampoline(const char* mod_name, uint32_t ordinal
             }
         }
     }
-    return 0;
+    printf("[LX Auto-Stub] Registering missing syscall: %s.DLL Ordinal #%u\n", upper_mod, ordinal);
+    return wineos2_register_syscall32(upper_mod, ordinal, "AUTO_STUB", (void*)unimplemented_os2_api32_stub);
 }
 
 uint32_t wineos2_get_syscall32_trampoline_by_name(const char* mod_name, const char* func_name) {
@@ -415,6 +421,56 @@ int wineos2_execute_lx_process_win32(FILE* file, uint32_t ne_lfanew, uint32_t ac
 
 }
 
+/* Global variables to Doscalls reads global environment variables (ex: Dos16GetEnv #127) */
+static uint16_t g_ne_env_selector   = 0;
+static uint16_t g_ne_cmdline_offset = 0;
+
+/* Export to DOSCALLS to run the global environment variable */
+__declspec(dllexport) void CDECL wineos2_get_ne_env_info(uint16_t* out_sel, uint16_t* out_cmd_off) {
+    if (out_sel)     *out_sel     = g_ne_env_selector;
+    if (out_cmd_off) *out_cmd_off = g_ne_cmdline_offset;
+}
+
+/* Pass the command line arguments to a 16-bit program prior to run */
+uint16_t wineos2_setup_ne_env_selector(POS2_PIB pib, uint16_t* out_cmd_offset) {
+    /* Allocate a 64KB block to contain [Environment\0\0][ProgName\0Args\0\0] */
+    uint8_t* seg_mem = (uint8_t*)VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!seg_mem || !pib) return 0;
+    memset(seg_mem, 0, 0x10000);
+
+    /* 1. Copy Environment (ending in \0\0) to offset 0x0000 */
+    size_t env_len = 0;
+    const char* env_src = (const char*)pib->pib_pchenv;
+    while (env_src && env_src[env_len] != '\0') {
+        env_len += strlen(env_src + env_len) + 1;
+    }
+    if (env_len > 0 && env_len < 0x8000) {
+        memcpy(seg_mem, env_src, env_len + 2); /* inclui \0\0 */
+    }
+    uint16_t cmd_off = (uint16_t)(env_len + 2);
+
+    /* 2. Copy command line right after environment */
+    const char* cmd_src = (const char*)pib->pib_pchcmd;
+    if (cmd_src) {
+        size_t prog_len = strlen(cmd_src) + 1;
+        size_t args_len = strlen(cmd_src + prog_len) + 1;
+        if (cmd_off + prog_len + args_len + 1 < 0xFFFF) {
+            memcpy(seg_mem + cmd_off, cmd_src, prog_len + args_len + 1);
+        }
+    }
+
+    /* 3. Register on LDT 50 (Selector = (50 << 3) | 3 = 0x0193) */
+    uint16_t ldt_idx = 50;
+    virtual_ldt[ldt_idx].base       = (uint32_t)(uintptr_t)seg_mem;
+    virtual_ldt[ldt_idx].limit      = 0xFFFF;
+    virtual_ldt[ldt_idx].present    = 1;
+    virtual_ldt[ldt_idx].read_write = 1;
+    virtual_ldt[ldt_idx].type       = LDT_TYPE_SEGMENT;
+
+    if (out_cmd_offset) *out_cmd_offset = cmd_off;
+    return (ldt_idx << 3) | 3; /* Return 0x0193 */
+}
+
 int wineos2_execute_ne_process(FILE* file, uint32_t ne_lfanew, uint32_t active_pib_address) {
     NE_HEADER ne_hdr;
     CPU286_Context cpu_context;
@@ -468,25 +524,33 @@ int wineos2_execute_ne_process(FILE* file, uint32_t ne_lfanew, uint32_t active_p
     }
 
 
-    /* ENFORCED FIX: Fix the bug of SP=0x0000 on start-up to avoid fake Stack Overflow */
-    if (cpu_context.sp == 0x0000) {
-        cpu_context.sp = 0xFFFE;
-    }
+     /* ENFORCED FIX: Fix the bug of SP=0x0000 on start-up to avoid fake Stack Overflow */
+     if (cpu_context.sp == 0x0000) {
+         cpu_context.sp = 0xFFFE;
 
-    /* Removing hardcoded initial segment */
-    if (ne_hdr.auto_data_seg > 0 && ne_hdr.auto_data_seg <= ne_hdr.seg_count) {
-        auto_data_selector = (ne_hdr.auto_data_seg << 3) | 3;
-    } else {
-        /* Structural fallback if the program is Single-Segment */
-        auto_data_selector = cpu_context.cs;
-    }
+     }
 
-    cpu_context.ax = auto_data_selector;
+     /* Removing hardcoded initial segment */
+     if (ne_hdr.auto_data_seg > 0 && ne_hdr.auto_data_seg <= ne_hdr.seg_count) {
+         auto_data_selector = (ne_hdr.auto_data_seg << 3) | 3;
+     } else {
+         /* Structural fallback if the program is Single-Segment */
+         auto_data_selector = cpu_context.cs;
+     }
+
+    POS2_PIB pib = (POS2_PIB)(uintptr_t)active_pib_address;
+    g_ne_env_selector = wineos2_setup_ne_env_selector(pib, &g_ne_cmdline_offset);
+    cpu_context.ax = g_ne_env_selector;
     cpu_context.ds = auto_data_selector;
-    cpu_context.es = auto_data_selector; /* Inicializa também ES para evitar exceções nulas */
-    cpu_context.bx = 0x0100;
-    cpu_context.cx = 0x4000;
+    cpu_context.es = auto_data_selector;
+    cpu_context.bx = g_ne_cmdline_offset;
+    cpu_context.cx = ne_hdr.heap_size;
     cpu_context.flags = 0x0202;
+
+    printf("[NE Loader] Env Selector: 0x%04X | CmdLine Offset: 0x%04X | Heap: 0x%04X\n",
+           g_ne_env_selector, g_ne_cmdline_offset, ne_hdr.heap_size);
+    printf("[NE Loader] Reconstructed environment -> CS:IP = 0x%04X:0x%04X | DS: 0x%04X | SS:SP = 0x%04X:0x%04X\n",
+           cpu_context.cs, cpu_context.ip, cpu_context.ds, cpu_context.ss, cpu_context.sp);
 
     printf("\n--- LDT CHECKUP (Searching active callgates) ---\n");
     int callgates_found = 0;
@@ -584,10 +648,14 @@ uint16_t wineos2_get_callgate_selector_by_name(const char* mod_name, const char*
     return 0;
 }
 
-
 /* Required  to handle virtual tables */
 __declspec(dllexport) void* CDECL wineos2_get_idt_ptr(void) {
     return (void*)virtual_idt;
+}
+
+static uint16_t CDECL unimplemented_os2_api16_stub(CPU286_Context* ctx) {
+    printf("[OS/2 16-bit STUB] Unimplemented CallGate invoked at CS:IP = %04X:%04X! Returning 0.\n", ctx->cs, ctx->ip);
+    return 0; /* AX = 0 (NO_ERROR) */
 }
 
 uint16_t wineos2_get_callgate_selector(const char* mod_name, uint16_t ordinal) {
@@ -610,7 +678,8 @@ uint16_t wineos2_get_callgate_selector(const char* mod_name, uint16_t ordinal) {
             }
         }
     }
-    return 0;
+    printf("[NE Auto-Stub] Registering missing 16-bit syscall: %s.DLL Ordinal #%u\n", upper_mod, ordinal);
+    return wineos2_register_callgate(upper_mod, ordinal, "AUTO_STUB16", 0, (void*)unimplemented_os2_api16_stub);
 }
 
 
