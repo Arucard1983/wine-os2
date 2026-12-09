@@ -76,15 +76,20 @@ echo "Injecting Wine-OS/2 Setup keys (OS2.INI, OS2SYS.INI, Environment, Config.S
 ENV_KEY="HKLM\\Software\\Wine\\WineOS2\\Environment"
 "$WINE_BIN" reg add "$ENV_KEY" /v "PATH" /t REG_EXPAND_SZ /d "C:\\OS2;C:\\OS2\\SYSTEM;%PATH%" /f >/dev/null
 "$WINE_BIN" reg add "$ENV_KEY" /v "DPATH" /t REG_SZ /d "C:\\OS2;C:\\OS2\\SYSTEM" /f >/dev/null
-"$WINE_BIN" reg add "$ENV_KEY" /v "LIBPATH" /t REG_SZ /d ".;C:\\OS2\\DLL;C:\\OS2\\SYSTEM" /f >/dev/null
+"$WINE_BIN" reg add "$ENV_KEY" /v "HELP" /t REG_SZ /d "C:\\OS2\\HELP" /f >/dev/null
+"$WINE_BIN" reg add "$ENV_KEY" /v "BOOKSHELF" /t REG_SZ /d "C:\\OS2\\BOOK" /f >/dev/null
+"$WINE_BIN" reg add "$ENV_KEY" /v "TMP" /t REG_EXPAND_SZ /d "%TEMP%" /f >/dev/null
 "$WINE_BIN" reg add "$ENV_KEY" /v "COMSPEC" /t REG_EXPAND_SZ /d "%SystemRoot%\\system32\\cmd.exe" /f >/dev/null
 "$WINE_BIN" reg add "$ENV_KEY" /v "WINEOS2_HOST_ROOT" /t REG_SZ /d "$WINEOS2_HOST_ROOT" /f >/dev/null
 
-# Setup of PROTSHELL in Config.sys
+# Setup of Config.Sys directives
 CFGSYS_KEY="HKLM\\Software\\Wine\\WineOS2\\Config.Sys"
-"$WINE_BIN" reg add "$CFGSYS_KEY" /v "PROTSHELL" /t REG_SZ /d "C:\\OS2\\PMSHELL.EXE C:\\OS2\\OS2.INI C:\\OS2\\OS2SYS.INI %SystemRoot%\\system32\\cmd.exe" /f >/dev/null
+"$WINE_BIN" reg add "$CFGSYS_KEY" /v "LIBPATH" /t REG_SZ /d ".;C:\\OS2\\DLL;C:\\OS2\\SYSTEM" /f >/dev/null
+"$WINE_BIN" reg add "$CFGSYS_KEY" /v "PROTSHELL" /t REG_EXPAND_SZ /d "C:\\OS2\\PMSHELL.EXE C:\\OS2\\OS2.INI C:\\OS2\\OS2SYS.INI %SystemRoot%\\system32\\cmd.exe" /f >/dev/null
+"$WINE_BIN" reg add "$CFGSYS_KEY" /v "THREADS" /t REG_DWORD /d 1024 /f >/dev/null
+"$WINE_BIN" reg add "$CFGSYS_KEY" /v "MAXWAIT" /t REG_DWORD /d 3 /f >/dev/null
 
-# 6. Update Global PATH of Windows/Wine to include C:\OS2, C:\OS2\DLL and syswow64
+# 6. Global Update PATH of Windows/Wine to include C:\OS2, C:\OS2\DLL and syswow64
 echo "Checking global system PATH using Wine's registry..."
 WIN_ENV_KEY="HKLM\\System\\CurrentControlSet\\Control\\Session Manager\\Environment"
 RAW_LINE=$("$WINE_BIN" reg query "$WIN_ENV_KEY" /v Path 2>/dev/null | tr -d '\r' | grep -i "REG_.*SZ" || true)
