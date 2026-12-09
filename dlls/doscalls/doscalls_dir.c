@@ -241,6 +241,24 @@ uint32_t os2_Dos32DeleteDir(CPU386_STATE *cpu) {
  * 16-BIT EMULATED CORES (NE Subsystem Marshalling - Pascal Convention)
  * ========================================================================= */
 
+/* Dos16MkDir (#66) - Pascal: (PSZ pszDirName, ULONG ulReserved) -> 8 bytes */
+uint16_t os2_Dos16MkDir(CPU286_Context* ctx) {
+    uint16_t dir_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t dir_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    const char* host_dir = (const char*)mode16to32(dir_sel, dir_off);
+    if (!host_dir) return 87;
+    return (uint16_t)os2_DosCreateDir(host_dir, NULL);
+}
+
+/* Dos16RmDir (#67) - Pascal: (PSZ pszDirName, ULONG ulReserved) -> 8 bytes */
+uint16_t os2_Dos16RmDir(CPU286_Context* ctx) {
+    uint16_t dir_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t dir_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    const char* host_dir = (const char*)mode16to32(dir_sel, dir_off);
+    if (!host_dir) return 87;
+    return (uint16_t)os2_DosDeleteDir(host_dir);
+}
+
 /* Dos16QCurDisk (#71) - Pascal: (PUSHORT pDiskNum, PULONG pLogical) -> 8 bytes */
 uint16_t os2_Dos16QCurDisk(CPU286_Context* ctx) {
     uint16_t disk_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);

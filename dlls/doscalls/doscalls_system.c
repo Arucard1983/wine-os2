@@ -20,6 +20,22 @@
 /* Calling from main the virtual interrupt dispatch table */
 extern OS2_IDT_ENTRY* virtual_idt;
 
+typedef void (CDECL *PFN_wineos2_get_ne_env_info)(uint16_t* out_sel, uint16_t* out_cmd_off);
+
+/* Internal help to read the selector and offset from 16-bit environment */
+static void get_ne_env_selector_cached(uint16_t* out_sel, uint16_t* out_cmd_off) {
+    HMODULE hCore = GetModuleHandleA(NULL);
+    PFN_wineos2_get_ne_env_info pfnGetEnv =
+    (PFN_wineos2_get_ne_env_info)GetProcAddress(hCore, "wineos2_get_ne_env_info");
+
+    uint16_t sel = 0, cmd = 0;
+    if (pfnGetEnv) {
+        pfnGetEnv(&sel, &cmd);
+    }
+    if (out_sel)     *out_sel     = sel;
+    if (out_cmd_off) *out_cmd_off = cmd;
+}
+
 /* Helper to read string values (REG_SZ or REG_EXPAND_SZ) from any WineOS2 subkey */
 static BOOL read_wineos2_reg_string(const char* subkey, const char* value_name, char* out_buf, DWORD buf_size) {
     HKEY hKey;
@@ -535,12 +551,37 @@ uint16_t os2_Dos16ScanEnv(CPU286_Context* ctx) {
     uint16_t val_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
 
     const char* host_name = (const char*)mode16to32(name_sel, name_off);
-    uint32_t* host_val    = (uint32_t*)mode16to32(val_sel, val_off);
-    if (!host_name || !host_val) return 87;
+    uint16_t* host_val16  = (uint16_t*)mode16to32(val_sel, val_off); /* Far Ptr 16:16: [0]=off, [1]=sel */
 
-    *host_val = 0;
+    if (!host_name || !host_val16) return 87; /* ERROR_INVALID_PARAMETER */
+
+        host_val16[0] = 0;
+    host_val16[1] = 0;
+
+    uint16_t env_sel = 0;
+    get_ne_env_selector_cached(&env_sel, NULL);
+    if (env_sel == 0) return 203; /* ERROR_ENVVAR_NOT_FOUND */
+
+        const char* env_base = (const char*)mode16to32(env_sel, 0);
+    if (!env_base) return 203;
+
+    size_t name_len = strlen(host_name);
+    const char* p = env_base;
+
+    while (*p != '\0') {
+        if (_strnicmp(p, host_name, name_len) == 0 && p[name_len] == '=') {
+            uint16_t value_offset = (uint16_t)((p + name_len + 1) - env_base);
+            /* Return 16:16 pointer (Offset first, Selector latter - Little Endian) */
+            host_val16[0] = value_offset;
+            host_val16[1] = env_sel;
+            return 0; /* NO_ERROR */
+        }
+        p += strlen(p) + 1;
+    }
+
     return 203; /* ERROR_ENVVAR_NOT_FOUND */
 }
+
 
 /* Dos16GetCp (#130) - Pascal: (USHORT cb, PUSHORT arCP, PUSHORT pcCP) -> 10 bytes */
 uint16_t os2_Dos16GetCp(CPU286_Context* ctx) {
@@ -595,7 +636,85 @@ uint16_t os2_Dos16SelToFlat(CPU286_Context* ctx) {
     return (uint16_t)(flat_addr & 0xFFFF);
 }
 
+/* Dos16GetHugeShift (#41) - Pascal: (PUSHORT pusShiftCount) -> 4 bytes */
+uint16_t os2_Dos16GetHugeShift(CPU286_Context* ctx) {
+    uint16_t sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+    uint16_t* pShift = (uint16_t*)mode16to32(sel, off);
+    if (!pShift) return 87;
+    *pShift = 3; /* LDT Huge Segment Shift = 3 (each huge segment advance 8 on seletor) */
+    return 0;
+}
 
+/* Dos16GetPID (#94) - Pascal: (PPIDINFO pPidInfo) -> 4 bytes */
+uint16_t os2_Dos16GetPID(CPU286_Context* ctx) {
+    uint16_t sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+    uint16_t* pPidInfo = (uint16_t*)mode16to32(sel, off);
+    if (!pPidInfo) return 87;
+    pPidInfo[0] = (uint16_t)GetCurrentProcessId(); /* pid */
+    pPidInfo[1] = 1;                               /* tid */
+    pPidInfo[2] = 1;                               /* pidParent */
+    return 0;
+}
+
+
+typedef void (CDECL *PFN_wineos2_get_ne_env_info)(uint16_t* out_sel, uint16_t* out_cmd_off);
+
+/* Dos16SetSigHandler (#14) - Pascal: (PFNSIGHANDLER pfn, PFNSIGHANDLER* ppfnPrev, PUSHORT pfAction, USHORT fAction, USHORT usSigNum) -> 14 bytes */
+uint16_t os2_Dos16SetSigHandler(CPU286_Context* ctx) {
+    uint16_t prev_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t prev_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t act_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t act_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+
+    if (prev_sel || prev_off) {
+        uint32_t* pPrev = (uint32_t*)mode16to32(prev_sel, prev_off);
+        if (pPrev) *pPrev = 0;
+    }
+    if (act_sel || act_off) {
+        uint16_t* pAct = (uint16_t*)mode16to32(act_sel, act_off);
+        if (pAct) *pAct = 0;
+    }
+    return 0; /* NO_ERROR */
+}
+
+/* Dos16Beep (#33) - Pascal: (USHORT usFreq, USHORT usDuration) -> 4 bytes */
+uint16_t os2_Dos16Beep(CPU286_Context* ctx) {
+    uint16_t freq = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t dur  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+    if (freq >= 37 && dur > 0) Beep(freq, dur);
+    return 0;
+}
+
+/* Dos16GetEnv (#91) - Pascal: (PSEL pselEnv, PUSHORT pOffsetCmd) -> 8 bytes */
+uint16_t os2_Dos16GetEnv(CPU286_Context* ctx) {
+    uint16_t sel_seg = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t sel_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t cmd_seg = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t cmd_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
+    uint16_t* pOutSel = (uint16_t*)mode16to32(sel_seg, sel_off);
+    uint16_t* pOutCmd = (uint16_t*)mode16to32(cmd_seg, cmd_off);
+
+    uint16_t env_sel = 0, cmd_offset = 0;
+    get_ne_env_selector_cached(&env_sel, &cmd_offset);
+
+    if (pOutSel) *pOutSel = env_sel;
+    if (pOutCmd) *pOutCmd = cmd_offset;
+    return 0; /* NO_ERROR */
+}
+
+/* Dos16GetDateTime (#33) - Pascal: (PDATETIME pDateTime) -> 4 bytes */
+uint16_t os2_Dos16GetDateTime(CPU286_Context* ctx) {
+    uint16_t dt_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t dt_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
+    void* host_dt = mode16to32(dt_sel, dt_off);
+    if (!host_dt) return 87; /* ERROR_INVALID_PARAMETER */
+
+        return (uint16_t)os2_DosGetDateTime(host_dt);
+}
 
 /* =========================================================================
  * 32-BIT EMULATED CORES (LX Subsystem Environment Marshalling)

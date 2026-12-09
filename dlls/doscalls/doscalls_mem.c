@@ -136,23 +136,24 @@ static uint16_t allocate_ldt_entry(void* linear_address, ULONG size) {
 
 /* API OS/2 1.x: DosAllocSeg(USHORT cbSize, PSEL pSel, USHORT fsAlloc) -> Total 8 Bytes */
 uint16_t os2_Dos16Allocseg(CPU286_Context* ctx) {
-    /* pascal convention fixed */
     uint16_t fsAlloc  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
     uint16_t pSel_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t pSel_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
     uint16_t cbSize   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
-    
+
     uint16_t* host_selector_ptr = (uint16_t*)mode16to32(pSel_sel, pSel_off);
     if (!host_selector_ptr) return 87; /* ERROR_INVALID_PARAMETER */
 
-    ULONG real_size = (cbSize == 0) ? 65536 : cbSize;
+        ULONG real_size = (cbSize == 0) ? 65536 : cbSize;
 
-    void* heap_alloc = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, real_size);
-    if (!heap_alloc) return 8; /* ERROR_NOT_ENOUGH_MEMORY */
+    /* Allocate full 64KB virtual region so future DosReallocSeg never moves base pointer */
+    void* seg_alloc = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!seg_alloc) return 8; /* ERROR_NOT_ENOUGH_MEMORY */
+        memset(seg_alloc, 0, 0x10000);
 
-    uint16_t selector = allocate_ldt_entry(heap_alloc, real_size);
+    uint16_t selector = allocate_ldt_entry(seg_alloc, real_size);
     if (selector == 0) {
-        HeapFree(GetProcessHeap(), 0, heap_alloc);
+        VirtualFree(seg_alloc, 0, MEM_RELEASE);
         return 8;
     }
 
@@ -162,7 +163,6 @@ uint16_t os2_Dos16Allocseg(CPU286_Context* ctx) {
 
 /* API OS/2 1.x: DosReallocSeg(USHORT cbNewSize, USHORT selector) -> Total 4 Bytes */
 uint16_t os2_Dos16ReAllocseg(CPU286_Context* ctx) {
-    /* FIX: Arguments are passed by the stack value, not pointer! */
     uint16_t cbNewSize       = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t target_selector = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
 
@@ -171,29 +171,60 @@ uint16_t os2_Dos16ReAllocseg(CPU286_Context* ctx) {
     printf("[DOSCALLS] Dos16ReAllocseg: Selector #: 0x%04X | Requested New Size: %u bytes\n",
            target_selector, cbNewSize);
     fflush(stdout);
-    
-    if (ldt_index >= 8192 || !virtual_ldt[ldt_index].present) {
+
+    if (ldt_index == 0 || ldt_index >= 8192 || !virtual_ldt[ldt_index].present) {
         printf("[DOSCALLS] Dos16ReAllocseg: Invalid LDT selector: 0x%04X\n", target_selector);
         fflush(stdout);
         return 5; /* ERROR_ACCESS_DENIED */
     }
 
     ULONG new_size = (cbNewSize == 0) ? 65536 : cbNewSize;
-    void* old_host_ptr = (void*)(uintptr_t)virtual_ldt[ldt_index].base;
-    void* new_host_ptr;
-    
-    if (old_host_ptr) {
-        new_host_ptr = HeapReAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, old_host_ptr, new_size);
-    } else {
-        new_host_ptr = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, new_size);
+
+    if (!virtual_ldt[ldt_index].base) {
+        void* new_mem = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        if (!new_mem) return 8;
+        memset(new_mem, 0, 0x10000);
+        virtual_ldt[ldt_index].base = (uint32_t)(uintptr_t)new_mem;
     }
 
-    if (!new_host_ptr) return 8;
-
-    /* Update the virtual LDT table */
-    virtual_ldt[ldt_index].base  = (uint32_t)(uintptr_t)new_host_ptr;
+    /* Update segment limit without invalidating existing base address */
     virtual_ldt[ldt_index].limit = (uint32_t)(new_size - 1);
 
     return 0; /* NO_ERROR */
 }
+
+/* Dos16FreeSeg (#39) - Pascal: (SEL sel) -> 2 bytes */
+uint16_t os2_Dos16FreeSeg(CPU286_Context* ctx) {
+    uint16_t sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+    uint16_t idx = sel >> 3;
+    if (virtual_ldt && idx > 0 && idx < LDT_MAX_ENTRIES && virtual_ldt[idx].present) {
+        if (virtual_ldt[idx].base) {
+            VirtualFree((void*)(uintptr_t)virtual_ldt[idx].base, 0, MEM_RELEASE);
+        }
+        memset(&virtual_ldt[idx], 0, sizeof(OS2_LDT_ENTRY));
+    }
+    return 0; /* NO_ERROR */
+}
+
+
+/* Dos16MemAvail (#127) - Pascal: (PULONG pcbFree) -> 4 bytes */
+uint16_t os2_Dos16MemAvail(CPU286_Context* ctx) {
+    uint16_t sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+    uint32_t* pFree = (uint32_t*)mode16to32(sel, off);
+    if (!pFree) return 87; /* ERROR_INVALID_PARAMETER */
+
+        MEMORYSTATUSEX mem_status;
+    mem_status.dwLength = sizeof(mem_status);
+    if (GlobalMemoryStatusEx(&mem_status)) {
+        /* Limit to 16 MB (0x01000000) to respect real 286 limits, however it can still allocate up to 512 Mb virtually */
+        *pFree = (mem_status.ullAvailPhys > 0x01000000ULL)
+        ? 0x01000000U
+        : (uint32_t)mem_status.ullAvailPhys;
+    } else {
+        *pFree = 0x01000000U; /* Fallback: 16 MB */
+    }
+    return 0; /* NO_ERROR */
+}
+
 

@@ -892,7 +892,7 @@ APIRET CDECL os2_DosMove(const char* pszOld, const char* pszNew) {
                                                             * while forcing the Console TTY mapping */
                                                            if (hFile <= 2) {
                                                                type32 = 1; /* HANDTYPE_DEVICE */
-                                                               attr32 = 0;
+                                                               attr32 = (hFile == 0) ? 0x0081 : 0x0082; /* ISDEV | STDIN/STDOUT */
                                                                rc = NO_ERROR;
                                                            } else {
                                                                /* If it is a normal file, recall to the main API function */
@@ -910,3 +910,30 @@ APIRET CDECL os2_DosMove(const char* pszOld, const char* pszNew) {
                                                            return (uint16_t)rc;
                                                        }
 
+                                                       /* Dos16Move (#67) - Pascal: (PSZ pszOld, PSZ pszNew, ULONG ulReserved) -> 12 bytes */
+                                                       uint16_t os2_Dos16Move(CPU286_Context* ctx) {
+                                                           uint16_t old_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 10);
+                                                           uint16_t old_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
+                                                           uint16_t new_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+                                                           uint16_t new_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+                                                           /* [sp + 0..3] = ulReserved (ULONG) */
+
+                                                           const char* host_old = (const char*)mode16to32(old_sel, old_off);
+                                                           const char* host_new = (const char*)mode16to32(new_sel, new_off);
+
+                                                           if (!host_old || !host_new) return 87; /* ERROR_INVALID_PARAMETER */
+
+                                                               return (uint16_t)os2_DosMove(host_old, host_new);
+                                                       }
+
+                                                       /* Ordinal #56: USHORT APIENTRY Dos16BufReset(HFILE hFile) -> 2 bytes */
+                                                       uint16_t os2_Dos16BufReset(CPU286_Context* ctx) {
+                                                           uint16_t hFile = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+                                                           return (uint16_t)os2_DosResetBuffer((ULONG)hFile);
+                                                       }
+
+                                                       /* Ordinal #63: USHORT APIENTRY Dos16FindClose(HDIR hDir) -> 2 bytes */
+                                                       uint16_t os2_Dos16FindClose(CPU286_Context* ctx) {
+                                                           uint16_t hDir = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+                                                           return (uint16_t)os2_DosFindClose((ULONG)hDir);
+                                                       }

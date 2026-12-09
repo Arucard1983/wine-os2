@@ -146,6 +146,19 @@ extern uint16_t os2_Dos16GetCp(CPU286_Context* ctx);
 extern uint16_t os2_Dos16ScanEnv(CPU286_Context* ctx);
 extern uint16_t os2_Dos16FlatToSel(CPU286_Context* ctx);
 extern uint16_t os2_Dos16SelToFlat(CPU286_Context* ctx);
+extern uint16_t os2_Dos16SetSigHandler(CPU286_Context* ctx);
+extern uint16_t os2_Dos16GetDateTime(CPU286_Context* ctx);
+extern uint16_t os2_Dos16Beep(CPU286_Context* ctx);
+extern uint16_t os2_Dos16FreeSeg(CPU286_Context* ctx);
+extern uint16_t os2_Dos16Move(CPU286_Context* ctx);
+extern uint16_t os2_Dos16MkDir(CPU286_Context* ctx);
+extern uint16_t os2_Dos16RmDir(CPU286_Context* ctx);
+extern uint16_t os2_Dos16GetEnv(CPU286_Context* ctx);
+extern uint16_t os2_Dos16MemAvail(CPU286_Context* ctx);
+extern uint16_t os2_Dos16GetHugeShift(CPU286_Context* ctx);
+extern uint16_t os2_Dos16GetPID(CPU286_Context* ctx);
+extern uint16_t os2_Dos16BufReset(CPU286_Context* ctx);
+extern uint16_t os2_Dos16FindClose(CPU286_Context* ctx);
 
 /* =========================================================================
  * EXTERNAL LINKS TO 32-BIT EMULATED HANDLERS (LX Subsystem)
@@ -409,17 +422,29 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
 
         /* Ordinal & Name execution callback registration table for DOSCALLS 16-bits */
         pfnRegister("DOSCALLS", 5,   "DOSEXIT",           4,  os2_Dos16Exit);
+        pfnRegister("DOSCALLS", 14,  "DOSSETSIGHANDLER",  14, os2_Dos16SetSigHandler);
         pfnRegister("DOSCALLS", 20,  "DOSSEMSETWAIT",     8,  os2_Dos16SemSetWait);
+        pfnRegister("DOSCALLS", 26,  "DOSRESUMETHREAD",   2,  os2_Dos16ResumeThread);
+        pfnRegister("DOSCALLS", 27,  "DOSSUSPENDTHREAD",  2,  os2_Dos16SuspendThread);
+        pfnRegister("DOSCALLS", 32,  "DOSSLEEP",          4,  os2_Dos16Sleep);
+        pfnRegister("DOSCALLS", 33,  "DOSGETDATETIME",    4,  os2_Dos16GetDateTime);
         pfnRegister("DOSCALLS", 34,  "DOSALLOCSEG",       8,  os2_Dos16Allocseg);
         pfnRegister("DOSCALLS", 38,  "DOSREALLOCSEG",     4,  os2_Dos16ReAllocseg);
+        pfnRegister("DOSCALLS", 39,  "DOSFREESEG",        2,  os2_Dos16FreeSeg);
+        pfnRegister("DOSCALLS", 41,  "DOSGETHUGESHIFT",   4,  os2_Dos16GetHugeShift);
         pfnRegister("DOSCALLS", 49,  "DOSGETMACHINEMODE", 4,  os2_Dos16GetMachineMode);
+        pfnRegister("DOSCALLS", 50,  "DOSBEEP",           4,  os2_Dos16Beep);
         pfnRegister("DOSCALLS", 52,  "DOSDEVCONFIG",      6,  os2_Dos16DevConfig);
+        pfnRegister("DOSCALLS", 56,  "DOSBUFRESET",       2,  os2_Dos16BufReset);
         pfnRegister("DOSCALLS", 57,  "DOSCHDIR",          8,  os2_Dos16ChDir);
         pfnRegister("DOSCALLS", 58,  "DOSCHGFILEPTR",     12, os2_Dos16ChgFilePtr);
         pfnRegister("DOSCALLS", 59,  "DOSCLOSE",          2,  os2_Dos16Close);
         pfnRegister("DOSCALLS", 60,  "DOSDELETE",         6,  os2_Dos16Delete);
+        pfnRegister("DOSCALLS", 63,  "DOSFINDCLOSE",      2,  os2_Dos16FindClose);
         pfnRegister("DOSCALLS", 64,  "DOSFINDFIRST",      20, os2_Dos16FindFirst);
         pfnRegister("DOSCALLS", 65,  "DOSFINDNEXT",       12, os2_Dos16FindNext);
+        pfnRegister("DOSCALLS", 66,  "DOSMKDIR",          8,  os2_Dos16MkDir);
+        pfnRegister("DOSCALLS", 67,  "DOSMOVE",           12, os2_Dos16Move);
         pfnRegister("DOSCALLS", 68,  "DOSNEWSIZE",        6,  os2_Dos16NewSize);
         pfnRegister("DOSCALLS", 70,  "DOSOPEN",           24, os2_Dos16Open);
         pfnRegister("DOSCALLS", 71,  "DOSQCURDISK",       8,  os2_Dos16QCurDisk);
@@ -427,11 +452,16 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("DOSCALLS", 74,  "DOSQFHANDSTATE",    6,  os2_Dos16QFHandState);
         pfnRegister("DOSCALLS", 75,  "DOSQFILEMODE",      6,  os2_Dos16QFileMode);
         pfnRegister("DOSCALLS", 77,  "DOSQHANDTYPE",      10, os2_Dos16QHandType);
+        pfnRegister("DOSCALLS", 80,  "DOSRMDIR",          8,  os2_Dos16RmDir);
+        pfnRegister("DOSCALLS", 81,  "DOSSELECTDISK",     2,  os2_Dos16SelectDisk);
         pfnRegister("DOSCALLS", 83,  "DOSSETFILEINFO",    10, os2_Dos16SetFileInfo);
         pfnRegister("DOSCALLS", 84,  "DOSSETFILEMODE",    8,  os2_Dos16SetFileMode);
         pfnRegister("DOSCALLS", 89,  "DOSSETVEC",         10, os2_Dos16SetVec);
+        pfnRegister("DOSCALLS", 91,  "DOSGETENV",         8,  os2_Dos16GetEnv);
         pfnRegister("DOSCALLS", 92,  "DOSGETVERSION",     4,  os2_Dos16GetVersion);
+        pfnRegister("DOSCALLS", 94,  "DOSGETPID",         4,  os2_Dos16GetPID);
         pfnRegister("DOSCALLS", 96,  "DOSSELECTDISK",     2,  os2_Dos16SelectDisk);
+        pfnRegister("DOSCALLS", 127, "DOSMEMAVAIL",       4,  os2_Dos16MemAvail);
         pfnRegister("DOSCALLS", 130, "DOSGETCP",          10, os2_Dos16GetCp);
         pfnRegister("DOSCALLS", 137, "DOSREAD",           12, os2_Dos16Read);
         pfnRegister("DOSCALLS", 138, "DOSWRITE",          12, os2_Dos16Write);
