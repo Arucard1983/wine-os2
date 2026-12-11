@@ -145,7 +145,7 @@ APIRET CDECL os2_DosDevConfig(PVOID pDevInfo, ULONG item) {
 
     switch (item) {
         case 0: /* DEVINFO_PRINTER */
-            *out_byte = 0;
+            *out_byte = 1;
             break;
         case 1: /* DEVINFO_RS232 */
             *out_byte = 2;
@@ -314,11 +314,13 @@ uint16_t os2_Dos16QCurDir(CPU286_Context* ctx) {
     return (uint16_t)rc;
 }
 
-/* Dos16DevConfig (#52) - Pascal: (PVOID pDevInfo, USHORT item) -> 6 bytes */
 uint16_t os2_Dos16DevConfig(CPU286_Context* ctx) {
-    uint16_t info_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
-    uint16_t info_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
-    uint16_t item     = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+    uint16_t reserved = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+    uint16_t item     = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t info_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t info_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+
+    if (reserved != 0) return 87; /* ERROR_INVALID_PARAMETER (Requested by OS/2 1.x) */
 
     void* host_info = mode16to32(info_sel, info_off);
     if (!host_info) return 87;
