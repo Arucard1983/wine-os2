@@ -475,6 +475,7 @@ int wineos2_execute_ne_process(FILE* file, uint32_t ne_lfanew, uint32_t active_p
     NE_HEADER ne_hdr;
     CPU286_Context cpu_context;
     uint16_t auto_data_selector;
+    uint16_t initial_cx;
 
     fseek(file, ne_lfanew, SEEK_SET);
     if (fread(&ne_hdr, sizeof(NE_HEADER), 1, file) != 1) return 0;
@@ -496,21 +497,35 @@ int wineos2_execute_ne_process(FILE* file, uint32_t ne_lfanew, uint32_t active_p
     cpu_context.cs = (ne_hdr.initial_cs_seg << 3) | 3;
     cpu_context.ip = ne_hdr.initial_ip;
 
-    /* ENFORCED FIX: Remove non-sensical hardcoded selector to dynamic one */
+    /* 1. Determinar o seletor do DGROUP (auto_data_seg) e o seu tamanho inicial (min_alloc) */
+    initial_cx = ne_hdr.heap_size;
+    if (ne_hdr.auto_data_seg > 0 && ne_hdr.auto_data_seg <= ne_hdr.seg_count) {
+        auto_data_selector = (ne_hdr.auto_data_seg << 3) | 3;
+
+        uint16_t seg_raw[4]; /* [0]=sector_offset, [1]=length, [2]=flags, [3]=min_alloc */
+        fseek(file, ne_lfanew + ne_hdr.seg_table + ((ne_hdr.auto_data_seg - 1) * 8), SEEK_SET);
+        if (fread(seg_raw, sizeof(uint16_t), 4, file) == 4) {
+            /* Em NE 16-bit, CX no entry point recebe o tamanho inicial do DGROUP (dados + BSS) */
+            initial_cx = (seg_raw[3] != 0) ? seg_raw[3] : seg_raw[1];
+        }
+    } else {
+        /* Fallback estrutural se o programa for Single-Segment */
+        auto_data_selector = cpu_context.cs;
+    }
+
+    /* 2. Configurar SS (Stack Segment) */
     if (ne_hdr.initial_ss_seg == 0) {
-        cpu_context.ss = (ne_hdr.auto_data_seg << 3) | 3;
-        cpu_context.sp = 0xFFFE;
+        cpu_context.ss = auto_data_selector;
     } else {
         uint16_t ss_idx = ne_hdr.initial_ss_seg;
-        /* If the linker defined a separated stack/BSS separado which do not had an entry on Segment Table */
+        /* Se o linker definiu um segmento de pilha/BSS separado sem entrada na Segment Table */
         if (ss_idx > ne_hdr.seg_count && ss_idx < LDT_MAX_ENTRIES && !virtual_ldt[ss_idx].present) {
-            uint32_t stack_alloc_size = (ne_hdr.stack_size > 0) ? 0x10000 : 0x10000;
-            void* stack_mem = VirtualAlloc(NULL, stack_alloc_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            void* stack_mem = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
             if (!stack_mem) {
                 printf("[NE Error] Failed to allocate virtual stack segment #%u\n", ss_idx);
                 return 0;
             }
-            memset(stack_mem, 0, stack_alloc_size);
+            memset(stack_mem, 0, 0x10000);
             virtual_ldt[ss_idx].base       = (uint32_t)(uintptr_t)stack_mem;
             virtual_ldt[ss_idx].limit      = 0xFFFF;
             virtual_ldt[ss_idx].present    = 1;
@@ -520,42 +535,38 @@ int wineos2_execute_ne_process(FILE* file, uint32_t ne_lfanew, uint32_t active_p
                    ss_idx, stack_mem, (ss_idx << 3) | 3);
         }
         cpu_context.ss = (ss_idx << 3) | 3;
-        cpu_context.sp = (ne_hdr.initial_sp == 0) ? 0xFFFE : ne_hdr.initial_sp;
     }
 
+    /* 3. Configurar SP respeitando o layout [DGROUP (dados+BSS) | Stack | Near Heap] do OS/2 1.x */
+    if (ne_hdr.initial_sp == 0) {
+        if (cpu_context.ss == auto_data_selector && initial_cx > 0) {
+            uint32_t calc_sp = (uint32_t)initial_cx + (uint32_t)ne_hdr.stack_size;
+            cpu_context.sp = (calc_sp <= 0xFFFE) ? (uint16_t)calc_sp : 0xFFFE;
+        } else {
+            cpu_context.sp = 0xFFFE;
+        }
+    } else {
+        cpu_context.sp = ne_hdr.initial_sp;
+    }
 
-     /* ENFORCED FIX: Fix the bug of SP=0x0000 on start-up to avoid fake Stack Overflow */
-     if (cpu_context.sp == 0x0000) {
-         cpu_context.sp = 0xFFFE;
-
-     }
-
-     /* Removing hardcoded initial segment */
-     if (ne_hdr.auto_data_seg > 0 && ne_hdr.auto_data_seg <= ne_hdr.seg_count) {
-         auto_data_selector = (ne_hdr.auto_data_seg << 3) | 3;
-     } else {
-         /* Structural fallback if the program is Single-Segment */
-         auto_data_selector = cpu_context.cs;
-     }
-
+    /* 4. Configurar Ambiente, Linha de Comandos e Registos de Arranque OS/2 1.x */
     POS2_PIB pib = (POS2_PIB)(uintptr_t)active_pib_address;
     g_ne_env_selector = wineos2_setup_ne_env_selector(pib, &g_ne_cmdline_offset);
-    cpu_context.ax = g_ne_env_selector;
-    cpu_context.ds = auto_data_selector;
-    cpu_context.es = auto_data_selector;
-    cpu_context.bx = g_ne_cmdline_offset;
-    cpu_context.cx = ne_hdr.heap_size;
+    cpu_context.ax    = g_ne_env_selector;
+    cpu_context.ds    = auto_data_selector;
+    cpu_context.es    = auto_data_selector;
+    cpu_context.bx    = g_ne_cmdline_offset;
+    cpu_context.cx    = initial_cx;
     cpu_context.flags = 0x0202;
 
-    printf("[NE Loader] Env Selector: 0x%04X | CmdLine Offset: 0x%04X | Heap: 0x%04X\n",
-           g_ne_env_selector, g_ne_cmdline_offset, ne_hdr.heap_size);
+    printf("[NE Loader] Env Selector: 0x%04X | CmdLine Offset: 0x%04X | DGROUP/Heap CX: 0x%04X\n",
+           g_ne_env_selector, g_ne_cmdline_offset, initial_cx);
     printf("[NE Loader] Reconstructed environment -> CS:IP = 0x%04X:0x%04X | DS: 0x%04X | SS:SP = 0x%04X:0x%04X\n",
            cpu_context.cs, cpu_context.ip, cpu_context.ds, cpu_context.ss, cpu_context.sp);
 
     printf("\n--- LDT CHECKUP (Searching active callgates) ---\n");
     int callgates_found = 0;
     for (int idx = 0; idx < LDT_MAX_ENTRIES; idx++) {
-        // Check if the selector is a CALLGATE (or a name)
         if (virtual_ldt[idx].present && virtual_ldt[idx].type == LDT_TYPE_CALLGATE) {
             printf("  LDT Entry [%d] -> Mod: '%s' | Ordinal: #%d | Target Thunk: %p\n",
                    idx, virtual_ldt[idx].mod_name, virtual_ldt[idx].limit, (void*)virtual_ldt[idx].wine_thunk);
@@ -565,22 +576,20 @@ int wineos2_execute_ne_process(FILE* file, uint32_t ne_lfanew, uint32_t active_p
     if (callgates_found == 0) {
         printf("[FAIL] LDT is totally EMPTY of Callgates!\n");
     } else {
-        printf("[INFO] Found  %d callgates regited.\n", callgates_found);
+        printf("[INFO] Found %d callgates registered.\n", callgates_found);
     }
     printf("----------------------------------------------------------------\n\n");
     fflush(stdout);
 
-
-    printf("\n[NE Loader] Reconstructed environment -> CS:IP = 0x%04X:0x%04X | Auto Data DS: 0x%04X | SP: 0x%04X\n",
-           cpu_context.cs, cpu_context.ip, cpu_context.ds, cpu_context.sp);
     printf("--- EMBEDDED INTERPRETER SYSTEM TRACE END: LAUNCHING 286 EMULATOR ---\n\n");
     fflush(stdout);
 
-    while(1) {
+    while (1) {
         cpu286_execute_opcode(&cpu_context);
     }
     return 1;
 }
+
 
 __declspec(dllexport) void* CDECL wineos2_get_ldt_ptr(void) {
     return (void*)virtual_ldt;

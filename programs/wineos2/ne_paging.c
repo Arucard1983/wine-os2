@@ -158,20 +158,21 @@ const char* wineos2_resolve_cached_module(uint16_t module_index) {
     return "DOSCALLS"; // Safe OS/2 system-level fallback core
 }
 
-
-/*
- *  Processed the dynamic table of relocations related to the target segment.
- *  Fully aligned for unscaled 32-bit compilation targets to fix ordinal shift bug.
- */
-void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segment_memory, void* ne_header_ptr, uint32_t ne_base) {
+void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segment_memory,
+                            void* ne_header_ptr, uint32_t ne_base,
+                            uint16_t retf_sel, uint16_t retf_off) {
     NE_HEADER* ne_hdr = (NE_HEADER*)ne_header_ptr;
     uint16_t reloc_count = 0;
     uint16_t i;
 
     if (fseek(file, reloc_table_offset, SEEK_SET) != 0) return;
     if (fread(&reloc_count, sizeof(uint16_t), 1, file) != 1) return;
-
     if (reloc_count == 0 || reloc_count > 8192) return;
+
+    /* Guardar cópia intacta dos bytes originais do segmento para seguir cadeias sem colisões */
+    uint8_t* orig_seg_bytes = (uint8_t*)malloc(0x10000);
+    if (!orig_seg_bytes) return;
+    memcpy(orig_seg_bytes, segment_memory, 0x10000);
 
     for (i = 0; i < reloc_count; i++) {
         NE_RELOC_BASE base_item;
@@ -185,7 +186,7 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
         long item_start_pos = ftell(file);
 
         if (fread(&base_item, sizeof(NE_RELOC_BASE), 1, file) != 1) break;
-        
+
         uint8_t pure_source_type = base_item.source_type & 0x0F;
         uint8_t pure_target_type = base_item.target_type & 0x03;
         uint8_t is_additive      = (base_item.target_type & 0x04) != 0;
@@ -205,13 +206,8 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
             NE_TARGET_ORDINAL target;
             if (fread(&target, sizeof(NE_TARGET_ORDINAL), 1, file) == 1) {
                 target_ordinal_val = target.ordinal;
-
                 const char* cached_name = wineos2_resolve_cached_module(target.module_index);
                 lstrcpynA(resolved_dll_name, cached_name, sizeof(resolved_dll_name));
-
-                printf("[NE Loader] Import Link -> (dll [%d] %s.DLL .... ordinal %d | additive=%d)\n",
-                       target.module_index, resolved_dll_name, target_ordinal_val, is_additive);
-                fflush(stdout);
 
                 if (wineos2_native_get_export16_by_ordinal(resolved_dll_name, target_ordinal_val, &resolved_selector, &internal_offset)) {
                     target_valid = 1;
@@ -224,7 +220,7 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
             fseek(file, item_start_pos + 8, SEEK_SET);
         }
         else if (pure_target_type == 2) { /* IMPORTNAME */
-            NE_TARGET_ORDINAL target; /* target.ordinal is the offset on Imported Names Table */
+            NE_TARGET_ORDINAL target;
             if (fread(&target, sizeof(NE_TARGET_ORDINAL), 1, file) == 1) {
                 const char* cached_name = wineos2_resolve_cached_module(target.module_index);
                 lstrcpynA(resolved_dll_name, cached_name, sizeof(resolved_dll_name));
@@ -237,10 +233,6 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
                     func_name[name_len] = '\0';
                 }
 
-                printf("[NE Loader] Import Name -> (dll [%d] %s.DLL .... %s | additive=%d)\n",
-                       target.module_index, resolved_dll_name, func_name, is_additive);
-                fflush(stdout);
-
                 if (wineos2_native_get_export16_by_name(resolved_dll_name, func_name, &resolved_selector, &internal_offset)) {
                     target_valid = 1;
                 } else {
@@ -251,47 +243,29 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
             }
             fseek(file, item_start_pos + 8, SEEK_SET);
         }
-        else if (pure_target_type == 3) { /* OSFIXUP (Microsoft/IBM Floating-Point Fixups) */
-            uint16_t osfixup_type = 0;
-            uint16_t reserved_val = 0;
+        else if (pure_target_type == 3) { /* OSFIXUP */
+            uint16_t osfixup_type = 0, reserved_val = 0;
             fread(&osfixup_type, sizeof(uint16_t), 1, file);
             fread(&reserved_val, sizeof(uint16_t), 1, file);
             fseek(file, item_start_pos + 8, SEEK_SET);
 
             current_offset = base_item.offset;
-            chain_safety_counter = 0;
-
-            while (current_offset != 0xFFFF) {
-                if (current_offset >= 0x10000 || chain_safety_counter > 2048) break;
-                chain_safety_counter++;
-
+            while (current_offset != 0xFFFF && current_offset < 0x10000 && chain_safety_counter++ < 2048) {
                 uint8_t* patch_address = (uint8_t*)segment_memory + current_offset;
-                uint16_t next_offset   = *(uint16_t*)patch_address;
+                uint16_t next_offset   = *(uint16_t*)(orig_seg_bytes + current_offset);
 
-                printf("[NE OSFIXUP] type=%u source_type=0x%02X offset=0x%04X (bytes: %02X %02X %02X)\n",
-                       osfixup_type, base_item.source_type, current_offset,
-                       (current_offset > 0) ? *(patch_address - 1) : 0,
-                       patch_address[0], patch_address[1]);
-
-                /* In Microsoft Fortran/C OS/2 1.x binaries with 80287 present:
-                 * The compiler emits: [0x9A] [next_off_lo] [next_off_hi] [0x00] [0x00]
-                 * where current_offset points to the 16:16 operand (1 byte after 0x9A).
-                 * Replacing the 5-byte CALL FAR with FWAIT + 4x NOP lets the 80287 execute directly! */
-                if (current_offset > 0 && *(patch_address - 1) == 0x9A) {
-                    *(patch_address - 1) = 0x9B; /* FWAIT */
-                    patch_address[0]     = 0x90; /* NOP */
-                    patch_address[1]     = 0x90; /* NOP */
-                    patch_address[2]     = 0x90; /* NOP */
-                    patch_address[3]     = 0x90; /* NOP */
-                } else if (patch_address[0] == 0x9A) {
-                    patch_address[0]     = 0x9B; /* FWAIT */
-                    patch_address[1]     = 0x90; /* NOP */
-                    patch_address[2]     = 0x90; /* NOP */
-                    patch_address[3]     = 0x90; /* NOP */
-                    patch_address[4]     = 0x90; /* NOP */
+                if (current_offset > 0 && orig_seg_bytes[current_offset - 1] == 0x9A) {
+                    *(patch_address - 1) = 0x9B;
+                    patch_address[0] = patch_address[1] = patch_address[2] = patch_address[3] = 0x90;
+                } else if (orig_seg_bytes[current_offset] == 0x9A) {
+                    patch_address[0] = 0x9B;
+                    patch_address[1] = patch_address[2] = patch_address[3] = patch_address[4] = 0x90;
+                } else if (pure_source_type == 3 && retf_sel != 0) {
+                    *(uint16_t*)patch_address       = retf_off;
+                    *(uint16_t*)(patch_address + 2) = retf_sel;
                 }
 
-                if (is_additive || next_offset == current_offset || next_offset == 0) break;
+                if (is_additive || next_offset == 0xFFFF || next_offset == current_offset) break;
                 current_offset = next_offset;
             }
             continue;
@@ -301,133 +275,104 @@ void ne_process_relocations(FILE* file, uint32_t reloc_table_offset, void* segme
             continue;
         }
 
-
         if (!target_valid || resolved_selector == 0) continue;
 
         current_offset = base_item.offset;
-        while (current_offset != 0xFFFF) {
-            uint8_t* patch_address;
-            uint16_t next_offset;
+        while (current_offset != 0xFFFF && current_offset < 0x10000 && chain_safety_counter++ < 2048) {
+            uint8_t* patch_address = (uint8_t*)segment_memory + current_offset;
+            uint16_t next_offset   = *(uint16_t*)(orig_seg_bytes + current_offset);
 
-            if (current_offset >= 0x10000 || chain_safety_counter > 2048) break;
-            chain_safety_counter++;
-
-            patch_address = (uint8_t*)segment_memory + current_offset;
-            next_offset = *(uint16_t*)patch_address;
-
-            printf("[NE Reloc] target_type=%d source_type=0x%02X additive=%d offset=0x%04X -> sel=0x%04X\n",
-                   pure_target_type, base_item.source_type, is_additive, current_offset, resolved_selector);
-
-            if (pure_target_type == 0) { /* Internal Reference */
-                if (pure_source_type == 2) { /* 16-bit Selector */
-                    *(uint16_t*)patch_address = resolved_selector;
-                }
-                else if (pure_source_type == 3) { /* 16:16 Far Pointer */
-                    if (is_additive) {
-                        *(uint16_t*)patch_address += internal_offset;
-                    } else {
-                        *(uint16_t*)patch_address = internal_offset;
-                    }
-                    *(uint16_t*)(patch_address + 2) = resolved_selector;
-                }
-                else if (pure_source_type == 5) { /* 16-bit Offset */
-                    if (is_additive) {
-                        *(uint16_t*)patch_address += internal_offset;
-                    } else {
-                        *(uint16_t*)patch_address = internal_offset;
-                    }
-                }
+            if (pure_source_type == 2) { /* 16-bit Selector */
+                *(uint16_t*)patch_address = resolved_selector;
             }
-            else if (pure_target_type == 1 || pure_target_type == 2) { /* External DLL Reference */
-                if (pure_source_type == 2) { /* 16-bit Selector */
-                    *(uint16_t*)patch_address = resolved_selector;
+            else if (pure_source_type == 3) { /* 16:16 Far Pointer */
+                if (is_additive) {
+                    *(uint16_t*)patch_address += internal_offset;
+                } else {
+                    *(uint16_t*)patch_address = internal_offset;
                 }
-                else if (pure_source_type == 3) { /* 16:16 Far Pointer (CallGate) */
-                    if (is_additive) {
-                        *(uint16_t*)patch_address += internal_offset;
-                    } else {
-                        *(uint16_t*)patch_address = internal_offset;
-                    }
-                    *(uint16_t*)(patch_address + 2) = resolved_selector;
-                }
-                else if (pure_source_type == 5) { /* 16-bit Offset */
-                    if (is_additive) {
-                        *(uint16_t*)patch_address += internal_offset;
-                    } else {
-                        *(uint16_t*)patch_address = internal_offset;
-                    }
-                }
-                else {
-                    printf("[NE Reloc UNHANDLED] target_type=%d source_type=0x%02X offset=0x%04X -> sel=0x%04X:0x%04X\n",
-                           pure_target_type, base_item.source_type, current_offset, resolved_selector, internal_offset);
+                *(uint16_t*)(patch_address + 2) = resolved_selector;
+            }
+            else if (pure_source_type == 5) { /* 16-bit Offset */
+                if (is_additive) {
+                    *(uint16_t*)patch_address += internal_offset;
+                } else {
+                    *(uint16_t*)patch_address = internal_offset;
                 }
             }
 
-            /* If it is NRADD (bit 2 of target_type), there is no list linked on memory! */
-            if (is_additive) break;
-
-            if (next_offset == 0xFFFF || next_offset == current_offset) break;
+            if (is_additive || next_offset == 0xFFFF || next_offset == current_offset) break;
             current_offset = next_offset;
         }
     }
+
+    free(orig_seg_bytes);
 }
 
 
-/* Segments processing cycle: */
+
 int lx_process_ne_segments(FILE* file, uint32_t ne_base, void* ne_header_ptr) {
     NE_HEADER* ne_hdr = (NE_HEADER*)ne_header_ptr;
     uint32_t absolute_seg_table;
-    int i;
+    void* seg_mem_list[256] = {0};
+    long  seg_reloc_off[256] = {0};
+    uint16_t retf_sel = 0;
+    uint16_t retf_off = 0;
 
     if (!file || !ne_hdr) return 0;
 
-    /* Startiing the DLLs caching before processing */
     wineos2_build_module_cache(file, ne_base, ne_hdr);
-
     absolute_seg_table = ne_base + ne_hdr->seg_table;
-    printf("[NE Loader] Mapped segments count trace: %u\n", ne_hdr->seg_count);
 
-    for (i = 0; i < ne_hdr->seg_count; i++) {
+    /* STEP 1: Allocate memory, read data and register on LDT */
+    for (int i = 0; i < ne_hdr->seg_count && i < 256; i++) {
         NE_SEG_ENTRY seg;
-        void* linear_mem;
-        uint16_t ldt_index;
-
         fseek(file, absolute_seg_table + (i * sizeof(NE_SEG_ENTRY)), SEEK_SET);
         if (fread(&seg, sizeof(NE_SEG_ENTRY), 1, file) != 1) break;
 
-        linear_mem = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        void* linear_mem = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
         if (!linear_mem) return 0;
         memset(linear_mem, 0, 0x10000);
+        seg_mem_list[i] = linear_mem;
 
-        if (seg.sector_offset > 0) {
-            /* Sector size alignment (default shift is 9 -> 512 bytes if 0) */
-            uint32_t shift = (ne_hdr->logical_sector == 0) ? 9 : ne_hdr->logical_sector;
-            uint32_t sector_size = (uint32_t)(1 << shift);
-            uint32_t file_offset = (uint32_t)seg.sector_offset * sector_size;
-
-            /* 0 in seg.length means 64KB (0x10000) when sector_offset > 0 */
-            uint32_t actual_seg_len = (seg.length == 0) ? 0x10000 : seg.length;
-            long reloc_table_offset_raw = (long)(file_offset + actual_seg_len);
-
-            /* Fill legitimate data on emulated RAM */
-            fseek(file, file_offset, SEEK_SET);
-            fread(linear_mem, 1, actual_seg_len, file);
-
-            /* Fill dynamic fixups (0x0100) */
-            if (seg.flags & 0x0100) {
-                ne_process_relocations(file, reloc_table_offset_raw, linear_mem, ne_hdr, ne_base);
-            }
-        }
-
-        ldt_index = i + 1;
-        virtual_ldt[ldt_index].base       = (uint32_t)linear_mem;
+        uint16_t ldt_index = i + 1;
+        virtual_ldt[ldt_index].base       = (uint32_t)(uintptr_t)linear_mem;
         virtual_ldt[ldt_index].limit      = 0xFFFF;
         virtual_ldt[ldt_index].present    = 1;
         virtual_ldt[ldt_index].read_write = 1;
         virtual_ldt[ldt_index].type       = LDT_TYPE_SEGMENT;
 
-        printf("[NE Loader] Segment #%d mapped at: %p | Selector: 0x%04X\n",
-               ldt_index, linear_mem, (ldt_index << 3) | 3);
+        uint32_t actual_seg_len = 0;
+        if (seg.sector_offset > 0) {
+            uint32_t shift = (ne_hdr->logical_sector == 0) ? 9 : ne_hdr->logical_sector;
+            uint32_t sector_size = (uint32_t)(1 << shift);
+            uint32_t file_offset = (uint32_t)seg.sector_offset * sector_size;
+            actual_seg_len = (seg.length == 0) ? 0x10000 : seg.length;
+
+            fseek(file, file_offset, SEEK_SET);
+            fread(linear_mem, 1, actual_seg_len, file);
+
+            if (seg.flags & 0x0100) {
+                seg_reloc_off[i] = (long)(file_offset + actual_seg_len);
+            }
+        }
+
+        /* If is a CODE segment (bit 0 == 0) and had free space left, apply RETF stub */
+        int is_code = ((seg.flags & 0x0001) == 0);
+        if (is_code && retf_sel == 0 && actual_seg_len < 0xFFFF) {
+            ((uint8_t*)linear_mem)[actual_seg_len] = 0xCB; /* RETF */
+            retf_sel = (uint16_t)((ldt_index << 3) | 3);
+            retf_off = (uint16_t)actual_seg_len;
+        }
     }
+
+    /* STEP 2: Apply every reallocations since now all and segments and RETF stub exists */
+    for (int i = 0; i < ne_hdr->seg_count && i < 256; i++) {
+        if (seg_reloc_off[i] > 0) {
+            ne_process_relocations(file, seg_reloc_off[i], seg_mem_list[i], ne_hdr, ne_base, retf_sel, retf_off);
+        }
+    }
+
     return 1;
 }
+
