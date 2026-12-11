@@ -10,6 +10,14 @@
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
+#include <fenv.h>
+
+/* 80-bit float declaration*/
+#if defined(__i386__) || defined(__x86_64__)
+typedef __float80 fpu80_t;
+#else
+typedef long double fpu80_t;
+#endif
 
 /* Forward declaration of the CPU context so the LDT structure can reference it */
 struct CPU286_Context;
@@ -121,7 +129,7 @@ struct struct_CPU286_Context {
     uint8_t rep_prefix;
 
     /* 80287 FPU registers*/
-    long double fpu_stack[8];
+    fpu80_t fpu_stack[8];
     int fpu_top; /* Top index (0 to 7) */
 
     /* 80287 Internal variables*/
@@ -378,9 +386,14 @@ typedef struct {
 } x87_packed_float80;
 #pragma pack(pop)
 
-static inline long double fpu_read_m80(void* mem_ptr) {
-    if (!mem_ptr) return 0.0L;
+static inline fpu80_t fpu_read_m80(void* mem_ptr) {
+    if (!mem_ptr) return (fpu80_t)0.0;
 
+    #if defined(__i386__) || defined(__x86_64__)
+    fpu80_t val = 0;
+    memcpy(&val, mem_ptr, 10);
+    return val;
+    #else
     x87_packed_float80 packed;
     memcpy(&packed, mem_ptr, 10);
 
@@ -392,17 +405,17 @@ static inline long double fpu_read_m80(void* mem_ptr) {
         uint64_t res_bits = sign_bit;
         double d;
         memcpy(&d, &res_bits, 8);
-        return (long double)d;
+        return (fpu80_t)d;
     }
     if (exp_raw == 0x7FFF) {
-        uint64_t res_bits = sign_bit | 0x7FF0000000000000ULL | ((mantissa & 0x7FFFFFFFFFFFFFFFULL) ? 0x0008000000000000ULL : 0ULL);
+        uint64_t res_bits = sign_bit | 0x7FF0000000000000ULL |
+        ((mantissa & 0x7FFFFFFFFFFFFFFFULL) ? 0x0008000000000000ULL : 0ULL);
         double d;
         memcpy(&d, &res_bits, 8);
-        return (long double)d;
+        return (fpu80_t)d;
     }
 
     int exp = (exp_raw == 0) ? (1 - 16383) : ((int)exp_raw - 16383);
-    /* Normalize if bit 63 (integer bit) is not equal to 1 */
     while (mantissa != 0 && (mantissa & 0x8000000000000000ULL) == 0) {
         mantissa <<= 1;
         exp--;
@@ -413,23 +426,41 @@ static inline long double fpu_read_m80(void* mem_ptr) {
         uint64_t res_bits = sign_bit | 0x7FF0000000000000ULL;
         double d;
         memcpy(&d, &res_bits, 8);
-        return (long double)d;
+        return (fpu80_t)d;
     }
     if (ieee_exp <= 0) {
-        return (long double)ldexpl((double)mantissa, exp - 63) * (sign_bit ? -1.0L : 1.0L);
+        return (fpu80_t)ldexp((double)mantissa, exp - 63) * (sign_bit ? (fpu80_t)-1.0 : (fpu80_t)1.0);
     }
 
-    /* Discard bit 63 and shidt next 52 bits to IEEE 754 mantissa */
-    uint64_t ieee_mant = (mantissa << 1) >> 12;
+    uint64_t round_bits = mantissa & 0x7FFULL;
+    uint64_t ieee_mant  = (mantissa >> 11) & 0x000FFFFFFFFFFFFFULL;
+    if (round_bits > 0x400ULL || (round_bits == 0x400ULL && (ieee_mant & 1ULL))) {
+        ieee_mant++;
+        if (ieee_mant > 0x000FFFFFFFFFFFFFULL) {
+            ieee_mant = 0;
+            ieee_exp++;
+            if (ieee_exp >= 0x7FF) {
+                uint64_t res_bits = sign_bit | 0x7FF0000000000000ULL;
+                double d;
+                memcpy(&d, &res_bits, 8);
+                return (fpu80_t)d;
+            }
+        }
+    }
+
     uint64_t res_bits = sign_bit | ((uint64_t)ieee_exp << 52) | ieee_mant;
     double d;
     memcpy(&d, &res_bits, 8);
-    return (long double)d;
+    return (fpu80_t)d;
+    #endif
 }
 
-static inline void fpu_write_m80(void* mem_ptr, long double val) {
+static inline void fpu_write_m80(void* mem_ptr, fpu80_t val) {
     if (!mem_ptr) return;
 
+    #if defined(__i386__) || defined(__x86_64__)
+    memcpy(mem_ptr, &val, 10);
+    #else
     double d = (double)val;
     uint64_t bits;
     memcpy(&bits, &d, 8);
@@ -446,7 +477,6 @@ static inline void fpu_write_m80(void* mem_ptr, long double val) {
         packed.exponent = sign_bit | 0x7FFF;
         packed.significand = 0x8000000000000000ULL | (mantissa << 11);
     } else if (exp_raw == 0) {
-        /* Subnormal double -> normalize to x87 */
         int exp = 1 - 1023;
         while ((mantissa & 0x0010000000000000ULL) == 0) {
             mantissa <<= 1;
@@ -455,15 +485,15 @@ static inline void fpu_write_m80(void* mem_ptr, long double val) {
         packed.exponent = sign_bit | (uint16_t)(exp + 16383);
         packed.significand = mantissa << 11;
     } else {
-        /* Normal double: place the integer bit on bit 63 */
         packed.exponent = sign_bit | (uint16_t)((int)exp_raw - 1023 + 16383);
         packed.significand = 0x8000000000000000ULL | (mantissa << 11);
     }
 
     memcpy(mem_ptr, &packed, 10);
+    #endif
 }
 
-static inline void fpu_update_status_compare(CPU286_Context* ctx, long double st0, long double op) {
+static inline void fpu_update_status_compare(CPU286_Context* ctx, fpu80_t st0, fpu80_t op) {
     // BIt masks of 80287:
     // C0 = bit 8 (0x0100), C1 = bit 9 (0x0200), C2 = bit 10 (0x0400), C3 = bit 14 (0x4000)
     // FIX: Clean also C1 (0x0200) to avoid trash of previous conditions
@@ -493,6 +523,74 @@ static inline void fpu_update_status_compare(CPU286_Context* ctx, long double st
         ctx->env16.status_word |= 0x4000;
     }
 }
+
+/* Sync Rounding Control (RC, bits 10-11) of 80287 with host FPU */
+static inline int fpu_set_host_rounding(uint16_t control_word) {
+    int old_mode = fegetround();
+    int new_mode = FE_TONEAREST;
+
+    switch ((control_word >> 10) & 0x03) {
+        case 0: new_mode = FE_TONEAREST;  break; /* 00: Round to nearest or even */
+        case 1: new_mode = FE_DOWNWARD;   break; /* 01: Round down (-inf) */
+        case 2: new_mode = FE_UPWARD;     break; /* 10: Round up (+inf) */
+        case 3: new_mode = FE_TOWARDZERO; break; /* 11: Truncate (toward 0) */
+    }
+    if (old_mode != new_mode) {
+        fesetround(new_mode);
+    }
+    return old_mode;
+}
+
+/* Round any fpu80_t to integer using 80 bits using fesetround() */
+static inline fpu80_t fpu80_round_current(fpu80_t x) {
+    const fpu80_t two63 = (fpu80_t)9223372036854775808ULL; /* 2^63 */
+    fpu80_t abs_x = (x < 0) ? -x : x;
+    if (abs_x >= two63 || x != x) return x; /* IS integer, infinity ou NaN */
+
+        if (x >= 0) {
+            return (x + two63) - two63;
+        } else {
+            return (x - two63) + two63;
+        }
+}
+
+/* Auxiliary helper to set RC of control_word, round up using 80 bits and restore the host */
+static inline fpu80_t fpu80_round_with_cw(fpu80_t x, uint16_t control_word) {
+    /* If is NaN, Infinito or equal or bigger than 2^63, then no fractionary part */
+    if (x != x) return x;
+    fpu80_t abs_x = (x < 0) ? -x : x;
+    if (abs_x >= (fpu80_t)9223372036854775808ULL) return x;
+
+    /* Extract the thunc part using 64 bits*/
+    int64_t trunc_i = (int64_t)x;
+    fpu80_t trunc_f = (fpu80_t)trunc_i;
+    fpu80_t frac    = x - trunc_f;
+
+    if (frac == (fpu80_t)0.0) return trunc_f; /* Is the exact integer */
+
+    uint16_t rc = (control_word >> 10) & 0x03;
+    switch (rc) {
+        case 0: { /* 00: Round to nearest or even */
+            fpu80_t abs_frac = (frac < 0) ? -frac : frac;
+            if (abs_frac > (fpu80_t)0.5) {
+                return trunc_f + ((x > 0) ? (fpu80_t)1.0 : (fpu80_t)-1.0);
+            } else if (abs_frac == (fpu80_t)0.5) {
+                if ((trunc_i & 1LL) != 0) {
+                    return trunc_f + ((x > 0) ? (fpu80_t)1.0 : (fpu80_t)-1.0);
+                }
+            }
+            return trunc_f;
+        }
+        case 1: /* 01: Round down (-inf) */
+            return (frac < 0) ? (trunc_f - (fpu80_t)1.0) : trunc_f;
+        case 2: /* 10: Round up (+inf) */
+            return (frac > 0) ? (trunc_f + (fpu80_t)1.0) : trunc_f;
+        case 3: /* 11: Truncate (toward 0) */
+        default:
+            return trunc_f;
+    }
+}
+
 
 /* Helper to update flags for logical operations (AND, OR, XOR) */
 static inline void cpu286_update_logical_flags16(CPU286_Context* ctx, uint32_t result) {
@@ -845,8 +943,9 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                 if (modrm >= 0xC0) { /* Reg-to-Reg Operations */
                     int idx = (ctx->fpu_top + (modrm & 0x07)) & 7;
-                    long double st0 = ctx->fpu_stack[ctx->fpu_top];
-                    long double target = ctx->fpu_stack[idx];
+                    fpu80_t st0 = ctx->fpu_stack[ctx->fpu_top];
+                    fpu80_t target = ctx->fpu_stack[idx];
+                    int saved_rm = fpu_set_host_rounding(ctx->env16.control_word);
 
                     switch (sub_op) {
                         case 0: ctx->fpu_stack[ctx->fpu_top] += target; break; // FADD ST(0), ST(i)
@@ -861,21 +960,24 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         case 6: ctx->fpu_stack[ctx->fpu_top] /= target; break; // FDIV ST(0), ST(i)
                         case 7: ctx->fpu_stack[ctx->fpu_top] = target / ctx->fpu_stack[ctx->fpu_top]; break; // FDIVR ST(0), ST(i)
                         default:
+                            fesetround(saved_rm);
                             cpu286_trigger_protected_exception(ctx, 0x06, ctx->ip); // #UD INT 6
                             return;
                     }
+                    fesetround(saved_rm);
                 } else { /* Memory Operation with 32-bits (float) */
                     void* mem_ptr = cpu286_decode_modrm(ctx, modrm, &local_args);
-
+                    int saved_rm = fpu_set_host_rounding(ctx->env16.control_word);
                     if (!mem_ptr) {
+                        fesetround(saved_rm);
                         cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
 
                     float f32_val;
                     memcpy(&f32_val, mem_ptr, 4); // Safe copy against host misalignment
-                    long double target = (long double)f32_val;
-                    long double st0 = ctx->fpu_stack[ctx->fpu_top];
+                    fpu80_t target = (fpu80_t)f32_val;
+                    fpu80_t st0 = ctx->fpu_stack[ctx->fpu_top];
 
                     switch (sub_op) {
                         case 0: ctx->fpu_stack[ctx->fpu_top] += target; break; // FADD m32fp
@@ -890,10 +992,10 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         case 6: ctx->fpu_stack[ctx->fpu_top] /= target; break; // FDIV m32fp
                         case 7: ctx->fpu_stack[ctx->fpu_top] = target / ctx->fpu_stack[ctx->fpu_top]; break; // FDIVR m32fp
                         default:
-                            break;
+                            fesetround(saved_rm); break;
                     }
+                    fesetround(saved_rm);
                 }
-
                 // Advance IP safely
                 ctx->ip = ctx->ip + 1 + (uint16_t)(local_args - args_ptr);
                 break;
@@ -923,7 +1025,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                             break;
                         }
                         case 1: { /* FXCH ST(i) (Alternate / Undocumented 0xC8 - 0xCF) */
-                            long double tmp = ctx->fpu_stack[ctx->fpu_top];
+                            fpu80_t tmp = ctx->fpu_stack[ctx->fpu_top];
                             ctx->fpu_stack[ctx->fpu_top] = ctx->fpu_stack[idx];
                             ctx->fpu_stack[idx] = tmp;
                             break;
@@ -957,7 +1059,9 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         case 2: // FST m64fp
                         case 3: // FSTP m64fp
                             if (mem_ptr) {
+                                int saved_rm = fpu_set_host_rounding(ctx->env16.control_word);
                                 double f64_val = (double)ctx->fpu_stack[ctx->fpu_top];
+                                fesetround(saved_rm);
                                 memcpy(mem_ptr, &f64_val, 8);
                                 if (mem_sub_op == 3) ctx->fpu_top = (ctx->fpu_top + 1) & 7;
                             }
@@ -976,7 +1080,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         }
                         case 5: // FLD m80fp (The infamous 80-bit double from 286 era!)
                             if (mem_ptr) {
-                                long double f80_converted = fpu_read_m80(mem_ptr);
+                                fpu80_t f80_converted = fpu_read_m80(mem_ptr);
                                 ctx->fpu_top = (ctx->fpu_top - 1) & 7;
                                 ctx->fpu_stack[ctx->fpu_top] = f80_converted;
                             }
@@ -1072,7 +1176,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         case 0xF0: ctx->fpu_stack[ctx->fpu_top] = powl(2.0L, ctx->fpu_stack[ctx->fpu_top]) - 1.0L; break; /* F2XM1 */
                         case 0xFA: ctx->fpu_stack[ctx->fpu_top] = sqrtl(ctx->fpu_stack[ctx->fpu_top]); break; /* FSQRT */
                         case 0xF2: { /* FPTAN  */
-                            long double radians = ctx->fpu_stack[ctx->fpu_top];
+                            fpu80_t radians = ctx->fpu_stack[ctx->fpu_top];
                             ctx->fpu_stack[ctx->fpu_top] = tanl(radians);
                             ctx->fpu_top = (ctx->fpu_top - 1) & 7;
                             ctx->fpu_stack[ctx->fpu_top] = 1.0L;
@@ -1080,92 +1184,92 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         }
                         case 0xF3: { /* FPATAN */
                             int idx_y = (ctx->fpu_top + 1) & 7;
-                            long double x = ctx->fpu_stack[ctx->fpu_top];
-                            long double y = ctx->fpu_stack[idx_y];
+                            fpu80_t x = ctx->fpu_stack[ctx->fpu_top];
+                            fpu80_t y = ctx->fpu_stack[idx_y];
                             ctx->fpu_stack[idx_y] = atan2l(y, x);
                             ctx->fpu_top = (ctx->fpu_top + 1) & 7;
                             break;
                         }
                         case 0xF1: { /* FYL2X */
                             int idx_y = (ctx->fpu_top + 1) & 7;
-                            long double x = ctx->fpu_stack[ctx->fpu_top];
-                            long double y = ctx->fpu_stack[idx_y];
+                            fpu80_t x = ctx->fpu_stack[ctx->fpu_top];
+                            fpu80_t y = ctx->fpu_stack[idx_y];
                             ctx->fpu_stack[idx_y] = y * log2l(x);
                             ctx->fpu_top = (ctx->fpu_top + 1) & 7;
                             break;
                         }
                         case 0xF9: { /* FYL2XP1 */
                             int idx_y = (ctx->fpu_top + 1) & 7;
-                            long double x = ctx->fpu_stack[ctx->fpu_top];
-                            long double y = ctx->fpu_stack[idx_y];
+                            fpu80_t x = ctx->fpu_stack[ctx->fpu_top];
+                            fpu80_t y = ctx->fpu_stack[idx_y];
                             ctx->fpu_stack[idx_y] = y * log2l(x + 1.0L);
                             ctx->fpu_top = (ctx->fpu_top + 1) & 7;
                             break;
                         }
-                        case 0xFC: { /* FRNDINT - Round to Integer */
-                            long double value = ctx->fpu_stack[ctx->fpu_top];
-                            long double result;
-                            uint16_t rc = (ctx->env16.control_word & 0x0C00) >> 10;
-                            switch (rc) {
-                                case 0: result = rintl(value); break;
-                                case 1: result = floorl(value); break;
-                                case 2: result = ceill(value); break;
-                                case 3: result = truncl(value); break;
-                            }
+                        case 0xFC: { /* FRNDINT - Round to Integer (80-bit exact) */
+                            fpu80_t value = ctx->fpu_stack[ctx->fpu_top];
+                            fpu80_t result = fpu80_round_with_cw(value, ctx->env16.control_word);
                             if (result != value) ctx->env16.status_word |= 0x0020; // PE Exception
                             ctx->fpu_stack[ctx->fpu_top] = result;
                             break;
                         }
-                                case 0xFD: { /* FSCALE */
+                        case 0xFD: { /* FSCALE */
                                     int idx_st1 = (ctx->fpu_top + 1) & 7;
-                                    long double val_st0 = ctx->fpu_stack[ctx->fpu_top];
-                                    long double val_st1 = ctx->fpu_stack[idx_st1];
+                                    fpu80_t val_st0 = ctx->fpu_stack[ctx->fpu_top];
+                                    fpu80_t val_st1 = ctx->fpu_stack[idx_st1];
                                     long int exp = (long int)truncl(val_st1);
                                     ctx->fpu_stack[ctx->fpu_top] = scalbnl(val_st0, exp);
                                     break;
-                                }
-                                case 0xF8: { /* FPREM */
-                                    int idx_st1 = (ctx->fpu_top + 1) & 7;
-                                    long double st0 = ctx->fpu_stack[ctx->fpu_top];
-                                    long double st1 = ctx->fpu_stack[idx_st1];
-                                    ctx->env16.status_word &= ~(0x4700);
-                                    if (st1 == 0.0L) {
-                                        ctx->env16.status_word |= 0x0400; // Set C2
-                                        break;
-                                    }
-                                    long double rem = fmodl(st0, st1);
-                                    long long quotient = (long long)truncl(st0 / st1);
-                                    if (quotient & 1) ctx->env16.status_word |= 0x0200; // C1
-                                    if (quotient & 2) ctx->env16.status_word |= 0x4000; // C3
-                                    if (quotient & 4) ctx->env16.status_word |= 0x0100; // C0
-                                    ctx->fpu_stack[ctx->fpu_top] = rem;
-                                    break;
-                                }
-                                case 0xF4: { /* FXTRACT */
-                                    long double val = ctx->fpu_stack[ctx->fpu_top];
+                        }
+                        case 0xF8: { /* FPREM (80-bit exact) */
+                            int idx_st1 = (ctx->fpu_top + 1) & 7;
+                            fpu80_t st0 = ctx->fpu_stack[ctx->fpu_top];
+                            fpu80_t st1 = ctx->fpu_stack[idx_st1];
+                            ctx->env16.status_word &= ~(0x4700);
+                            if (st1 == 0.0) {
+                                ctx->env16.status_word |= 0x0400; // Set C2
+                                break;
+                            }
+                            /* Quotient Truncated to zero using pure 80 bits*/
+                            int saved = fegetround();
+                            fesetround(FE_TOWARDZERO);
+                            fpu80_t q_real = fpu80_round_current(st0 / st1);
+                            fesetround(saved);
+
+                            fpu80_t rem = st0 - (q_real * st1);
+                            long long quotient = (long long)q_real;
+                            if (quotient & 1) ctx->env16.status_word |= 0x0200; // C1
+                            if (quotient & 2) ctx->env16.status_word |= 0x4000; // C3
+                            if (quotient & 4) ctx->env16.status_word |= 0x0100; // C0
+                            ctx->fpu_stack[ctx->fpu_top] = rem;
+                            break;
+                        }
+
+                       case 0xF4: { /* FXTRACT */
+                                    fpu80_t val = ctx->fpu_stack[ctx->fpu_top];
                                     if (val == 0.0L) {
                                         ctx->fpu_stack[ctx->fpu_top] = -INFINITY;
                                         ctx->fpu_top = (ctx->fpu_top - 1) & 7;
                                         ctx->fpu_stack[ctx->fpu_top] = 0.0L;
                                     } else {
                                         int exp = ilogbl(val);
-                                        long double mantissa = scalbnl(val, -exp);
-                                        ctx->fpu_stack[ctx->fpu_top] = (long double)exp;
+                                        fpu80_t mantissa = scalbnl(val, -exp);
+                                        ctx->fpu_stack[ctx->fpu_top] = (fpu80_t)exp;
                                         ctx->fpu_top = (ctx->fpu_top - 1) & 7;
                                         ctx->fpu_stack[ctx->fpu_top] = mantissa;
                                     }
                                     break;
-                                }
-                                case 0xE4: { /* FTST */
-                                    long double val = ctx->fpu_stack[ctx->fpu_top];
+                        }
+                       case 0xE4: { /* FTST */
+                                    fpu80_t val = ctx->fpu_stack[ctx->fpu_top];
                                     ctx->env16.status_word &= ~(0x4500);
                                     if (isnan(val)) ctx->env16.status_word |= 0x4500;
                                     else if (val < 0.0L) ctx->env16.status_word |= 0x0100;
                                     else if (val == 0.0L) ctx->env16.status_word |= 0x4000;
                                     break;
-                                }
-                                case 0xE5: { /* FXAM */
-                                    long double val = ctx->fpu_stack[ctx->fpu_top];
+                            }
+                       case 0xE5: { /* FXAM */
+                                    fpu80_t val = ctx->fpu_stack[ctx->fpu_top];
                                     ctx->env16.status_word &= ~(0x4700);
                                     if (signbit(val)) ctx->env16.status_word |= 0x0200;
                                     switch (fpclassify(val)) {
@@ -1176,19 +1280,19 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                         case FP_NORMAL:    ctx->env16.status_word |= 0x0400; break;
                                     }
                                     break;
-                                     }
-                                        case 0xC0: case 0xC1: case 0xC2: case 0xC3:
-                                        case 0xC4: case 0xC5: case 0xC6: case 0xC7: { /* FLD ST(i) */
+                        }
+                      case 0xC0: case 0xC1: case 0xC2: case 0xC3:
+                      case 0xC4: case 0xC5: case 0xC6: case 0xC7: { /* FLD ST(i) */
                                             int idx = (ctx->fpu_top + (modrm & 0x07)) & 7;
-                                            long double val = ctx->fpu_stack[idx];
+                                            fpu80_t val = ctx->fpu_stack[idx];
                                             ctx->fpu_top = (ctx->fpu_top - 1) & 7;
                                             ctx->fpu_stack[ctx->fpu_top] = val;
                                             break;
-                                        }
-                                        case 0xC8: case 0xC9: case 0xCA: case 0xCB:
-                                        case 0xCC: case 0xCD: case 0xCE: case 0xCF: { /* FXCH ST(i) */
+                     }
+                     case 0xC8: case 0xC9: case 0xCA: case 0xCB:
+                     case 0xCC: case 0xCD: case 0xCE: case 0xCF: { /* FXCH ST(i) */
                                             int idx = (ctx->fpu_top + (modrm & 0x07)) & 7;
-                                            long double tmp = ctx->fpu_stack[ctx->fpu_top];
+                                            fpu80_t tmp = ctx->fpu_stack[ctx->fpu_top];
                                             ctx->fpu_stack[ctx->fpu_top] = ctx->fpu_stack[idx];
                                             ctx->fpu_stack[idx] = tmp;
 
@@ -1232,18 +1336,20 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                                 float f32_val;
                                                 memcpy(&f32_val, mem_ptr, 4);
                                                 ctx->fpu_top = (ctx->fpu_top - 1) & 7;
-                                                ctx->fpu_stack[ctx->fpu_top] = (long double)f32_val;
+                                                ctx->fpu_stack[ctx->fpu_top] = (fpu80_t)f32_val;
                                                 break;
                                                      }
                                             case 1: /* FLD m80fp */ {
-                                                long double f80_converted = fpu_read_m80(mem_ptr);
+                                                fpu80_t f80_converted = fpu_read_m80(mem_ptr);
                                                 ctx->fpu_top = (ctx->fpu_top - 1) & 7;
                                                 ctx->fpu_stack[ctx->fpu_top] = f80_converted;
                                                 break;
                                                      }
                                             case 2: /* FST m32fp */
                                             case 3: /* FSTP m32fp */ {
+                                                int saved_rm = fpu_set_host_rounding(ctx->env16.control_word);
                                                 float f32_val = (float)ctx->fpu_stack[ctx->fpu_top];
+                                                fesetround(saved_rm);
                                                 memcpy(mem_ptr, &f32_val, 4);
                                                 if (mem_sub_op == 3) ctx->fpu_top = (ctx->fpu_top + 1) & 7;
                                                 break;
@@ -1324,7 +1430,6 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         cpu286_trigger_protected_exception(ctx, 0x06, ctx->ip); // #UD INT 6
                         return;
                     }
-
                     // 2. Memory Operations (MOD < 11b)
                     void* mem_ptr = cpu286_decode_modrm(ctx, modrm, &local_args);
                     if (!mem_ptr) {
@@ -1332,29 +1437,21 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
-
                     switch (sub_op) {
                         case 0: { // FILD m32int (Load Long Integer - 4 bytes)
                             int32_t i32_val;
                             memcpy(&i32_val, mem_ptr, 4);
                             ctx->fpu_top = (ctx->fpu_top - 1) & 7;
-                            ctx->fpu_stack[ctx->fpu_top] = (long double)i32_val;
+                            ctx->fpu_stack[ctx->fpu_top] = (fpu80_t)i32_val;
                             break;
                         }
 
                         case 2:   // FIST m32int (Store Long Integer)
                         case 3: { // FISTP m32int (Store Long Integer and Pop)
-                            long double value = ctx->fpu_stack[ctx->fpu_top];
-                            long double round_value;
+                            fpu80_t value = ctx->fpu_stack[ctx->fpu_top];
 
                             // Apply Rounding Control of 287
-                            uint16_t rc = (ctx->env16.control_word & 0x0C00) >> 10;
-                            switch (rc) {
-                                case 0: round_value = rintl(value);   break;
-                                case 1: round_value = floorl(value);  break;
-                                case 2: round_value = ceill(value);   break;
-                                case 3: round_value = truncl(value);  break;
-                            }
+                            fpu80_t round_value = fpu80_round_with_cw(value, ctx->env16.control_word);
 
                             // Checking 32-bits integers limits
                             int32_t i32_val;
@@ -1371,7 +1468,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                             break;
                            }
                                 case 5: { // FLD m80fp (Load 80-bit Extended Real)
-                                    long double f80_converted = fpu_read_m80(mem_ptr);
+                                    fpu80_t f80_converted = fpu_read_m80(mem_ptr);
                                     ctx->fpu_top = (ctx->fpu_top - 1) & 7;
                                     ctx->fpu_stack[ctx->fpu_top] = f80_converted;
                                     break;
@@ -1409,7 +1506,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     uint8_t sub_op = (modrm >> 3) & 0x07;
 
                     if (modrm >= 0xC0) { /* Reg-to-Reg operations (MOD == 11b) */
-                        // Operação inválida no 80287 puro (apenas em FPUs mais recentes)
+                        // Invalid 80287 opcode (Only on more recent FPU)
                         printf("\n[CRITICAL FPU] Invalid/Pentium Pro x87 Reg Opcode (0xDA 0x%02X) on pure 80287 engine at CS:IP = %04X:%04X\n",
                                modrm, ctx->cs, ctx->ip);
                         fflush(stdout);
@@ -1427,8 +1524,9 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     int32_t i32_val;
                     memcpy(&i32_val, mem_ptr, 4); // Dafe copy against host misalignements
-                    long double target = (long double)i32_val;
-                    long double st0 = ctx->fpu_stack[ctx->fpu_top];
+                    fpu80_t target = (fpu80_t)i32_val;
+                    fpu80_t st0 = ctx->fpu_stack[ctx->fpu_top];
+                    int saved_rm = fpu_set_host_rounding(ctx->env16.control_word);
 
                     switch (sub_op) {
                         case 0: ctx->fpu_stack[ctx->fpu_top] += target; break; // FIADD m32int
@@ -1448,11 +1546,12 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         case 7: ctx->fpu_stack[ctx->fpu_top] = target / ctx->fpu_stack[ctx->fpu_top]; break; // FIDIVR m32int
 
                         default:
+                            fesetround(saved_rm);
                             printf("[FPU 287] Sub-Opcode from memory %d not supported on group 0xDA\n", sub_op);
                             break;
                     }
-
                     // Advance IP
+                    fesetround(saved_rm);
                     ctx->ip = ctx->ip + 1 + (uint16_t)(local_args - args_ptr);
                     break;
                 }
@@ -1473,15 +1572,14 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                     }
 
                     uint8_t modrm = *args_ptr;
-                    uint8_t* local_args = args_ptr + 1; // Aponta logo a seguir ao ModR/M
+                    uint8_t* local_args = args_ptr + 1; // Pont right after ModR/M
 
-                    // 1. A instrução especial FNSTSW AX (Opcode 0xDF 0xE0)
+                    // 1. Special instruction FNSTSW AX (Opcode 0xDF 0xE0)
                     if (modrm == 0xE0) {
                         ctx->ax = ctx->env16.status_word;
                         ctx->ip = ctx->ip + 2; // Instruction with 2-bytes
                         break;
                     }
-
                     if (modrm >= 0xC0) { /* Reg-to-Reg / FPU internal (MOD == 11b) */
                         switch (modrm & 0xF8) {
                             case 0xC0: { /* FFREEP ST(i) - Undocumented Free Register and POP (0xC0 - 0xC7) */
@@ -1521,22 +1619,14 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                             case 0: // FILD m16int (Load Integer - 2 bytes)
                                 memcpy(&i16_val, mem_ptr, 2);
                                 ctx->fpu_top = (ctx->fpu_top - 1) & 7;
-                                ctx->fpu_stack[ctx->fpu_top] = (long double)i16_val;
+                                ctx->fpu_stack[ctx->fpu_top] = (fpu80_t)i16_val;
                                 break;
 
                             case 2: // FIST m16int (Store Integer - 2 bytes)
                             case 3: // FISTP m16int (Store Integer and Pop - 2 bytes)
                             {
-                                long double value = ctx->fpu_stack[ctx->fpu_top];
-                                long double round_value;
-                                uint16_t rc = (ctx->env16.control_word & 0x0C00) >> 10;
-
-                                switch (rc) {
-                                    case 0: round_value = rintl(value);  break;
-                                    case 1: round_value = floorl(value); break;
-                                    case 2: round_value = ceill(value);  break;
-                                    case 3: round_value = truncl(value); break;
-                                }
+                                fpu80_t value = ctx->fpu_stack[ctx->fpu_top];
+                                fpu80_t round_value = fpu80_round_with_cw(value, ctx->env16.control_word);
 
                                 if (round_value < -32768.0L || round_value > 32767.0L || isnan(round_value)) {
                                     ctx->env16.status_word |= 0x0001; // #IE
@@ -1553,8 +1643,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                                     case 4: { // FBLD m80bcd - Load Packed BCD (10 bytes) [sub_op = 4]
                                         uint8_t* bcd_ptr = (uint8_t*)mem_ptr;
-                                        long double result = 0.0L;
-                                        long double power = 1.0L;
+                                        fpu80_t result = 0.0L;
+                                        fpu80_t power = 1.0L;
 
                                         for (int i = 0; i < 9; i++) {
                                             uint8_t byte = bcd_ptr[i];
@@ -1577,14 +1667,14 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                         int64_t i64_val = 0;
                                         memcpy(&i64_val, mem_ptr, 8);
                                         ctx->fpu_top = (ctx->fpu_top - 1) & 7;
-                                        ctx->fpu_stack[ctx->fpu_top] = (long double)i64_val;
+                                        ctx->fpu_stack[ctx->fpu_top] = (fpu80_t)i64_val;
                                         break;
                                     }
 
                                     case 6: { // FBSTP m80bcd - Store Packed BCD and Pop (10 bytes) [sub_op = 6]
-                                        long double value = ctx->fpu_stack[ctx->fpu_top];
+                                        fpu80_t value = ctx->fpu_stack[ctx->fpu_top];
                                         uint8_t bcd_res[10] = {0};
-                                        long double round_value = rintl(value);
+                                        fpu80_t round_value = fpu80_round_with_cw(value, ctx->env16.control_word);
 
                                         if (signbit(round_value)) {
                                             bcd_res[9] |= 0x80;
@@ -1592,9 +1682,9 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                                         }
 
                                         for (int i = 0; i < 9; i++) {
-                                            long double remainder_lower = fmodl(round_value, 10.0L);
+                                            fpu80_t remainder_lower = fmodl(round_value, 10.0L);
                                             round_value = truncl(round_value / 10.0L);
-                                            long double remainder_higher = fmodl(round_value, 10.0L);
+                                            fpu80_t remainder_higher = fmodl(round_value, 10.0L);
                                             round_value = truncl(round_value / 10.0L);
                                             bcd_res[i] = ((uint8_t)remainder_higher << 4) | ((uint8_t)remainder_lower & 0x0F);
                                         }
@@ -1611,16 +1701,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
 
                                     case 7: { // FISTP m64int - Store 64-bit Signed Integer and Pop (8 bytes) [sub_op = 7]
-                                        long double value = ctx->fpu_stack[ctx->fpu_top];
-                                        long double round_value;
-                                        uint16_t rc = (ctx->env16.control_word & 0x0C00) >> 10;
-
-                                        switch (rc) {
-                                            case 0: round_value = rintl(value);  break;
-                                            case 1: round_value = floorl(value); break;
-                                            case 2: round_value = ceill(value);  break;
-                                            case 3: round_value = truncl(value); break;
-                                        }
+                                        fpu80_t value = ctx->fpu_stack[ctx->fpu_top];
+                                        fpu80_t round_value = fpu80_round_with_cw(value, ctx->env16.control_word);
 
                                         int64_t i64_val;
                                         if (round_value < -9223372036854775808.0L || round_value >= 9223372036854775808.0L || isnan(round_value)) {
@@ -1667,8 +1749,8 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                         if (modrm == 0xD9) { /* FCOMPP - Compare ST(0) with ST(1) and POP TWICE */
                             int idx_st1 = (ctx->fpu_top + 1) & 7;
-                            long double st0 = ctx->fpu_stack[ctx->fpu_top];
-                            long double st1 = ctx->fpu_stack[idx_st1];
+                            fpu80_t st0 = ctx->fpu_stack[ctx->fpu_top];
+                            fpu80_t st1 = ctx->fpu_stack[idx_st1];
 
                             // Apply comparation routine
                             fpu_update_status_compare(ctx, st0, st1);
@@ -1678,7 +1760,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                             ctx->ip = ctx->ip + 2; // Fixed 2-byte instruction
                             break;
                         }
-
+                        int saved_rm = fpu_set_host_rounding(ctx->env16.control_word);
                         switch (sub_op) {
                             case 0: ctx->fpu_stack[idx] += ctx->fpu_stack[ctx->fpu_top]; break; // FADDP
                             case 1: ctx->fpu_stack[idx] *= ctx->fpu_stack[ctx->fpu_top]; break; // FMULP
@@ -1694,12 +1776,14 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                             case 7: ctx->fpu_stack[idx] /= ctx->fpu_stack[ctx->fpu_top]; break;                       // FDIVP  ST(i), ST(0) (0xDE F8..FF)
 
                             default:
+                                fesetround(saved_rm);
                                 printf("\n[CRITICAL FPU] Invalid x87 Reg Opcode: 0xDE 0x%02X at CS:IP = %04X:%04X\n", modrm, ctx->cs, ctx->ip);
                                 cpu286_trigger_protected_exception(ctx, 0x06, ctx->ip); // #UD INT 6
                                 return;
                         }
                         // Implicit POP for all previous operands
                         ctx->fpu_top = (ctx->fpu_top + 1) & 7;
+                        fesetround(saved_rm);
 
                     } else { /* Memory operations (16-bit integers arithmetic & comparisons) */
                         void* mem_ptr = cpu286_decode_modrm(ctx, modrm, &local_args);
@@ -1711,8 +1795,9 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                         int16_t i16_val;
                         memcpy(&i16_val, mem_ptr, 2);
-                        long double target = (long double)i16_val;
-                        long double st0 = ctx->fpu_stack[ctx->fpu_top];
+                        fpu80_t target = (fpu80_t)i16_val;
+                        fpu80_t st0 = ctx->fpu_stack[ctx->fpu_top];
+                        int saved_rm = fpu_set_host_rounding(ctx->env16.control_word);
 
                         switch (sub_op) {
                             case 0: ctx->fpu_stack[ctx->fpu_top] += target; break; // FIADD
@@ -1730,10 +1815,13 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                             case 7: ctx->fpu_stack[ctx->fpu_top] = target / ctx->fpu_stack[ctx->fpu_top]; break; // FIDIVR
 
                             default:
+                                fesetround(saved_rm);
                                 printf("[FPU 287] Sub-Opcode from memory %d not supported on group 0xDE\n", sub_op);
                                 break;
                         }
+                      fesetround(saved_rm);
                     }
+
 
                     // Final IP advance
                     ctx->ip = ctx->ip + 1 + (uint16_t)(local_args - args_ptr);
@@ -1757,6 +1845,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                     if (modrm >= 0xC0) { /* Reg-to-Reg Operations (Destination is ST(i)) */
                         int idx = (ctx->fpu_top + (modrm & 0x07)) & 7;
+                        int saved_rm = fpu_set_host_rounding(ctx->env16.control_word);
 
                         switch (sub_op) {
                             case 0: ctx->fpu_stack[idx] += ctx->fpu_stack[ctx->fpu_top]; break; // FADD ST(i), ST(0)
@@ -1773,9 +1862,11 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                             case 7: ctx->fpu_stack[idx] /= ctx->fpu_stack[ctx->fpu_top]; break;                       // FDIV  ST(i), ST(0) (0xDC F8..FF)
 
                             default:
+                                fesetround(saved_rm);
                                 cpu286_trigger_protected_exception(ctx, 0x06, ctx->ip); // #UD INT 6
                                 return;
                         }
+                        fesetround(saved_rm);
                     } else { /* Memory Operations (64-bit double) */
                         void* mem_ptr = cpu286_decode_modrm(ctx, modrm, &local_args);
 
@@ -1787,8 +1878,9 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                         double f64_val;
                         memcpy(&f64_val, mem_ptr, 8); // Safe copy to avoid host misalignment
-                        long double target = (long double)f64_val;
-                        long double st0 = ctx->fpu_stack[ctx->fpu_top];
+                        fpu80_t target = (fpu80_t)f64_val;
+                        fpu80_t st0 = ctx->fpu_stack[ctx->fpu_top];
+                        int saved_rm = fpu_set_host_rounding(ctx->env16.control_word);
 
                         switch (sub_op) {
                             case 0: ctx->fpu_stack[ctx->fpu_top] += target; break; // FADD m64fp
@@ -1806,9 +1898,11 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                             case 7: ctx->fpu_stack[ctx->fpu_top] = target / ctx->fpu_stack[ctx->fpu_top]; break; // FIDIVR m64fp
 
                             default:
-                                break;
+                                 fesetround(saved_rm); break;
                         }
+                        fesetround(saved_rm);
                     }
+
 
                     // IP final calculations
                     ctx->ip = ctx->ip + 1 + (uint16_t)(local_args - args_ptr);
@@ -1816,7 +1910,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                 }
 
                 /* =========================================================================
-                 * ARITHMETIC AND LOGICAL OPERATIONS (REG/MEMORY) - REVISADO E CORRIGIDO
+                 * ARITHMETIC AND LOGICAL OPERATIONS (REG/MEMORY) - FIXED
                  * ========================================================================= */
                 case 0x01: { /* ADD Ev, Gv (Add 16-bit Register to Memory/Register) */
                     uint8_t modrm = *args_ptr;
@@ -3805,14 +3899,15 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         cpu286_trigger_protected_exception(ctx, 0x00, ctx->ip);
                         return;
                     }
-                    uint32_t quot = (uint32_t)ctx->ax / operand_val;
+                    uint16_t orig_ax = ctx->ax;
+                    uint32_t quot = (uint32_t)orig_ax / operand_val;
                     if (quot > 0xFF) {
                         printf("[CPU TRAP] #DE: Division Overflow 8-bits at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
                         cpu286_trigger_protected_exception(ctx, 0x00, ctx->ip);
                         return;
                     }
                     ctx->al = (uint8_t)quot;
-                    ctx->ah = (uint8_t)(ctx->ax % operand_val);
+                    ctx->ah = (uint8_t)(orig_ax % operand_val);
                     break;
                 }
 
@@ -3823,16 +3918,18 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                         cpu286_trigger_protected_exception(ctx, 0x00, ctx->ip);
                         return;
                     }
-                    int32_t quot = (int32_t)(int16_t)ctx->ax / val;
+                    int16_t orig_ax = (int16_t)ctx->ax;
+                    int32_t quot = (int32_t)orig_ax / val;
                     if (quot > 127 || quot < -128) {
                         printf("[CPU TRAP] #DE: Division Overflow of 8-bits at CS:IP = %04X:%04X\n", ctx->cs, ctx->ip);
                         cpu286_trigger_protected_exception(ctx, 0x00, ctx->ip);
                         return;
                     }
                     ctx->al = (uint8_t)quot;
-                    ctx->ah = (uint8_t)((int16_t)ctx->ax % val);
+                    ctx->ah = (uint8_t)(orig_ax % val);
                     break;
                 }
+
 
                 default:
                     printf("[CPU TRAP] #UD: Invalid Sub-Opcode  %d on Group 0xF6 at CS:IP = %04X:%04X\n", sub_op, ctx->cs, ctx->ip);
