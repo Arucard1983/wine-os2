@@ -20,6 +20,7 @@ typedef struct {
     uint32_t maxwait;
     uint32_t virtual_address_limit;
     int      protectonly;
+    int      iopl;
 } OS2_CONFIG_SYS;
 
 /* Global configuration instance initialized during environment setup */

@@ -141,11 +141,29 @@ static void load_virtual_config_sys(void) {
     g_os2_config_sys.maxwait = 3;
     g_os2_config_sys.virtual_address_limit = 512;
     g_os2_config_sys.protectonly = 1;
+    g_os2_config_sys.iopl = 0;
 
-    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Wine\\WineOS2\\Config.Sys", 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
-        printf("[Config.Sys] Registry key not found, using built-in OS/2 defaults.\n");
-        return;
-    }
+    DWORD disp = 0;
+        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Wine\\WineOS2\\Config.Sys", 0, KEY_READ | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
+        {
+         printf("[Config.Sys] Failed to open/create registry key, using built-in OS/2 defaults.\n");
+         return;
+        }
+
+        if (disp == REG_CREATED_NEW_KEY) {
+            DWORD def_mode = 1;
+            RegSetValueExA(hKey, "OS2Version",     0, REG_SZ,    (const BYTE*)"0000140A", 9);
+            RegSetValueExA(hKey, "OS2MachineMode", 0, REG_DWORD, (const BYTE*)&def_mode, sizeof(DWORD));
+            RegSetValueExA(hKey, "LIBPATH",        0, REG_SZ,    (const BYTE*)g_os2_config_sys.libpath, (DWORD)strlen(g_os2_config_sys.libpath) + 1);
+            RegSetValueExA(hKey, "PROTSHELL",      0, REG_SZ,    (const BYTE*)g_os2_config_sys.protshell, (DWORD)strlen(g_os2_config_sys.protshell) + 1);
+            RegSetValueExA(hKey, "RUNWORKPLACE",   0, REG_SZ,    (const BYTE*)g_os2_config_sys.runworkplace, (DWORD)strlen(g_os2_config_sys.runworkplace) + 1);
+            RegSetValueExA(hKey, "THREADS",        0, REG_DWORD, (const BYTE*)&g_os2_config_sys.threads, sizeof(DWORD));
+            RegSetValueExA(hKey, "MAXWAIT",        0, REG_DWORD, (const BYTE*)&g_os2_config_sys.maxwait, sizeof(DWORD));
+            RegSetValueExA(hKey, "VIRTUALADDRESSLIMIT", 0, REG_DWORD, (const BYTE*)&g_os2_config_sys.virtual_address_limit, sizeof(DWORD));
+            RegSetValueExA(hKey, "IOPL",           0, REG_SZ,    (const BYTE*)"NO", 3);
+            printf("[Config.Sys] Initialized default OS/2 configuration in Registry.\n");
+        }
+
 
     size = sizeof(buf);
     if (RegQueryValueExA(hKey, "LIBPATH", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS) {
@@ -192,6 +210,17 @@ static void load_virtual_config_sys(void) {
         }
     }
 
+    size = sizeof(buf);
+    if (RegQueryValueExA(hKey, "IOPL", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS) {
+        if (type == REG_DWORD && size >= sizeof(DWORD)) {
+            g_os2_config_sys.iopl = (*(DWORD*)buf != 0) ? 1 : 0;
+        } else if (type == REG_SZ) {
+            if (_stricmp(buf, "YES") == 0 || strcmp(buf, "1") == 0) {
+                g_os2_config_sys.iopl = 1;
+            }
+        }
+    }
+
     RegCloseKey(hKey);
     printf("[Config.Sys] Loaded -> LIBPATH='%s' | THREADS=%u | MAXWAIT=%u\n",
            g_os2_config_sys.libpath, g_os2_config_sys.threads, g_os2_config_sys.maxwait);
@@ -216,7 +245,9 @@ static void apply_registry_environment_variables(void) {
     }
     GetEnvironmentVariableA("PATH", wine_path, sizeof(wine_path));
 
-    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Wine\\WineOS2\\Environment", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+    /* Change KEY_READ to (KEY_READ | KEY_WOW64_64KEY) */
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Wine\\WineOS2\\Environment", 0, KEY_READ | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
+       {
         DWORD index = 0;
         char val_name[256];
         BYTE val_data[4096];

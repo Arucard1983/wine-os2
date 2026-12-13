@@ -336,10 +336,16 @@ int lx_process_ne_segments(FILE* file, uint32_t ne_base, void* ne_header_ptr) {
         seg_mem_list[i] = linear_mem;
 
         uint16_t ldt_index = i + 1;
+        /* IOPL handling */
+        uint8_t seg_dpl = (seg.flags >> 10) & 0x03;
+        if (seg_dpl == 2 && !g_os2_config_sys.iopl) {
+            printf("[NE Loader] Warning: Segment #%u requests IOPL (DPL 2), but IOPL=NO in Config.Sys.\n", ldt_index);
+        }
         virtual_ldt[ldt_index].base       = (uint32_t)(uintptr_t)linear_mem;
         virtual_ldt[ldt_index].limit      = 0xFFFF;
         virtual_ldt[ldt_index].present    = 1;
         virtual_ldt[ldt_index].read_write = 1;
+        virtual_ldt[ldt_index].dpl        = seg_dpl;
         virtual_ldt[ldt_index].type       = LDT_TYPE_SEGMENT;
 
         uint32_t actual_seg_len = 0;

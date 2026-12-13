@@ -558,6 +558,9 @@ int wineos2_execute_ne_process(FILE* file, uint32_t ne_lfanew, uint32_t active_p
     cpu_context.bx    = g_ne_cmdline_offset;
     cpu_context.cx    = initial_cx;
     cpu_context.flags = 0x0202;
+    if (g_os2_config_sys.iopl) {
+        cpu_context.flags |= (3 << 12); /* IOPL = 3 (0x3202) */
+    }
 
     printf("[NE Loader] Env Selector: 0x%04X | CmdLine Offset: 0x%04X | DGROUP/Heap CX: 0x%04X\n",
            g_ne_env_selector, g_ne_cmdline_offset, initial_cx);
