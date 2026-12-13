@@ -61,7 +61,7 @@ APIRET CDECL os2_KbdStringIn(PCH pchBuffer, PSTRINGINBUF pStringInBuf, ULONG fWa
     if (hkbd != 0) return 439;
     if (!pchBuffer || !pStringInBuf || pStringInBuf->cb == 0) return 87;
 
-    if (fWait == 0) {
+    if (fWait == 1) { /* IO_NOWAIT = 1 on OS/2 */
         DWORD events = 0;
         GetNumberOfConsoleInputEvents(GetStdHandle(STD_INPUT_HANDLE), &events);
         if (events == 0) {
@@ -70,8 +70,13 @@ APIRET CDECL os2_KbdStringIn(PCH pchBuffer, PSTRINGINBUF pStringInBuf, ULONG fWa
         }
     }
 
-    /* Using Win32 Console as the best option */
     if (ReadConsoleA(GetStdHandle(STD_INPUT_HANDLE), pchBuffer, pStringInBuf->cb, &read, NULL)) {
+        while (read > 0 && (pchBuffer[read - 1] == '\r' || pchBuffer[read - 1] == '\n')) {
+            read--;
+        }
+        if (read < pStringInBuf->cb) {
+            pchBuffer[read] = '\r'; /* OS/2 add CR at the end of string without count it at cchIn */
+        }
         pStringInBuf->cchIn = (USHORT)read;
         return NO_ERROR;
     }
