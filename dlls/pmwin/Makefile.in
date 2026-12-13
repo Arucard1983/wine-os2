@@ -1,1 +1,19 @@
-a
+MODULE    = pmwin.dll
+IMPORTLIB = pmwin
+
+IMPORTS   = user32 gdi32 ntdll
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	pmwin_dlg.c \
+	pmwin_msg.c \
+	pmwin_wnd.c \
+	pmwin_main.c
+
+SOURCES = \
+	pmwin_dlg.c \
+	pmwin_main.c \
+	pmwin_msg.c \
+	pmwin_wnd.c
+
