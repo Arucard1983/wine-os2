@@ -36,5 +36,8 @@ int wineos2_setup_lx_environment(uint32_t* out_pib_ptr);
  * Falls back to standard Win32 LoadLibraryA and optionally DOSCALLS.DLL.
  */
 HMODULE wineos2_load_os2_module(const char* mod_name, int fallback_to_doscalls);
+int  wineos2_start_protshell_decoy(void);
+void wineos2_stop_protshell_decoy(void);
+
 
 #endif /* __WINE_WINEOS2_ENV_H */

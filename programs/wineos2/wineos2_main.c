@@ -304,7 +304,20 @@ typedef struct {
     } target;
 } NE_RELOCATION_ENTRY;
 
+typedef struct {
+    uint16_t type;   /* RT_DIALOG = 4 at OS/2 PM */
+    uint16_t name;   /* Resource numerical ID  */
+    uint32_t cb;     /* Total size in bytes */
+    uint16_t obj;    /* LX object index (1-based) */
+    uint32_t offset; /* Offset inside the object */
+} LX_RSRC_ENTRY;
+
 #pragma pack(pop)
+
+static LX_RSRC_ENTRY       *g_main_rsrcs       = NULL;
+static uint32_t             g_main_num_rsrcs   = 0;
+static LX_ALLOCATED_OBJECT  g_main_objects[MAX_LX_OBJECTS];
+static uint32_t             g_main_num_objects = 0;
 
 void wineos2_initialize_lx_stack(void* stack_ptr, uint32_t stack_size, CONTEXT* thread_ctx) {
     fprintf(stderr, "[FIXME] wineos2_initialize_lx_stack not functional.\n");
@@ -413,6 +426,26 @@ int wineos2_execute_lx_process_win32(FILE* file, uint32_t ne_lfanew, uint32_t ac
     if (!hMainThread) {
         printf("[LX Error] Failed to create main 386 execution thread.\n");
         return 0;
+    }
+
+    /* 1. Storw the global set of resources to be used */
+    memcpy(g_main_objects, allocated_objects, sizeof(allocated_objects));
+    g_main_num_objects = lx_hdr.num_objects;
+
+    /* 2. Load the Resource Table from LX binary */
+    if (lx_hdr.num_rsrcs > 0 && lx_hdr.rsrc_tbl_offset > 0) {
+        g_main_rsrcs = (LX_RSRC_ENTRY *)malloc(lx_hdr.num_rsrcs * sizeof(LX_RSRC_ENTRY));
+        if (g_main_rsrcs) {
+            fseek(file, ne_lfanew + lx_hdr.rsrc_tbl_offset, SEEK_SET);
+            if (fread(g_main_rsrcs, sizeof(LX_RSRC_ENTRY), lx_hdr.num_rsrcs, file) == lx_hdr.num_rsrcs) {
+                g_main_num_rsrcs = lx_hdr.num_rsrcs;
+                printf("[LX Loader] Loaded %u LX resource entries.\n", g_main_num_rsrcs);
+            } else {
+                free(g_main_rsrcs);
+                g_main_rsrcs = NULL;
+                g_main_num_rsrcs = 0;
+            }
+        }
     }
 
     NtWaitForSingleObject(hMainThread, FALSE, NULL);
@@ -593,7 +626,6 @@ int wineos2_execute_ne_process(FILE* file, uint32_t ne_lfanew, uint32_t active_p
     return 1;
 }
 
-
 __declspec(dllexport) void* CDECL wineos2_get_ldt_ptr(void) {
     return (void*)virtual_ldt;
 }
@@ -694,6 +726,20 @@ uint16_t wineos2_get_callgate_selector(const char* mod_name, uint16_t ordinal) {
     return wineos2_register_callgate(upper_mod, ordinal, "AUTO_STUB16", 0, (void*)unimplemented_os2_api16_stub);
 }
 
+__declspec(dllexport) const void* CDECL wineos2_find_lx_resource(
+    uint16_t type, uint16_t id, uint32_t *out_size)
+{
+    for (uint32_t i = 0; i < g_main_num_rsrcs; i++) {
+        LX_RSRC_ENTRY *r = &g_main_rsrcs[i];
+        if (r->type == type && r->name == id && r->obj > 0 && r->obj <= g_main_num_objects) {
+            uint8_t *base = (uint8_t *)g_main_objects[r->obj - 1].host_address;
+            if (!base) return NULL;
+            if (out_size) *out_size = r->cb;
+            return base + r->offset;
+        }
+    }
+    return NULL;
+}
 
 /*  clear wine cache  */
 extern void wineos2_free_module_cache(void);
@@ -735,6 +781,8 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+    wineos2_start_protshell_decoy();
+
     if (magic_sig[0] == 'N' && magic_sig[1] == 'E') {
         wineos2_execute_ne_process(file, dos_header.e_lfanew, active_pib_address);
     }
@@ -745,6 +793,7 @@ int main(int argc, char *argv[]) {
         printf("Error: Unknown architecture signature (%c%c).\n", magic_sig[0], magic_sig[1]);
     }
     printf("==================================================\n");
+    wineos2_stop_protshell_decoy();
     wineos2_native_free_all();
     wineos2_free_module_cache();
     fclose(file);

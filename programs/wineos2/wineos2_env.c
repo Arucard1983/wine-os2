@@ -459,3 +459,74 @@ HMODULE wineos2_load_os2_module(const char* mod_name, int fallback_to_doscalls) 
     return NULL;
 }
 
+static HANDLE g_protshell_job  = NULL;
+static HANDLE g_protshell_proc = NULL;
+
+int wineos2_start_protshell_decoy(void) {
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli;
+    char cmd_line[1024];
+    const char *target = g_os2_config_sys.protshell[0]
+    ? g_os2_config_sys.protshell
+    : "pmshell.exe";
+
+    if (g_protshell_proc) return 1;
+
+    /* Job Object garante que o kernel fecha o pmshell assim que wineos2.exe sair */
+    g_protshell_job = CreateJobObjectA(NULL, NULL);
+    if (g_protshell_job) {
+        memset(&jeli, 0, sizeof(jeli));
+        jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(g_protshell_job, JobObjectExtendedLimitInformation,
+                                &jeli, sizeof(jeli));
+    }
+
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&pi, 0, sizeof(pi));
+
+    snprintf(cmd_line, sizeof(cmd_line), "\"%s\"", target);
+    if (!CreateProcessA(NULL, cmd_line, NULL, NULL, FALSE,
+        CREATE_SUSPENDED | CREATE_NO_WINDOW,
+        NULL, NULL, &si, &pi)) {
+        /* Fallback caso C:\OS2\PMSHELL.EXE ainda não exista no disco virtual */
+        strcpy(cmd_line, "pmshell.exe");
+    if (!CreateProcessA(NULL, cmd_line, NULL, NULL, FALSE,
+        CREATE_SUSPENDED | CREATE_NO_WINDOW,
+        NULL, NULL, &si, &pi)) {
+        if (g_protshell_job) {
+            CloseHandle(g_protshell_job);
+            g_protshell_job = NULL;
+        }
+        printf("[PROTSHELL] Could not launch decoy '%s'.\n", target);
+    return 0;
+        }
+        }
+
+        if (g_protshell_job) {
+            AssignProcessToJobObject(g_protshell_job, pi.hProcess);
+        }
+
+        ResumeThread(pi.hThread);
+        CloseHandle(pi.hThread);
+        g_protshell_proc = pi.hProcess;
+
+        printf("[PROTSHELL] Decoy active (PID=%lu) -> '%s'\n",
+               (unsigned long)pi.dwProcessId, cmd_line);
+        fflush(stdout);
+        return 1;
+}
+
+void wineos2_stop_protshell_decoy(void) {
+    if (g_protshell_proc) {
+        TerminateProcess(g_protshell_proc, 0);
+        WaitForSingleObject(g_protshell_proc, 1000);
+        CloseHandle(g_protshell_proc);
+        g_protshell_proc = NULL;
+    }
+    if (g_protshell_job) {
+        CloseHandle(g_protshell_job);
+        g_protshell_job = NULL;
+    }
+}
