@@ -418,12 +418,21 @@ ULONG CDECL os2_DosSelToFlat(ULONG ulSelAddr) {
     return (ULONG)(uintptr_t)flat_ptr;
 }
 
-/* DosSetSignalExceptionFocus (#382) */
+/* DosSetSignalExceptionFocus (#378) */
 APIRET CDECL os2_DosSetSignalExceptionFocus(BOOL32 flag, PULONG pulTimes) {
     if (pulTimes) *pulTimes = 1;
     return NO_ERROR;
 }
 
+/* DosExitList (#296) - EXLST_ADD (1), EXLST_REMOVE (2), EXLST_EXIT (3) */
+APIRET CDECL os2_DosExitList(ULONG ordercode, PVOID pfn) {
+    return NO_ERROR;
+}
+
+/* DosRaiseException (#356) */
+APIRET CDECL os2_DosRaiseException(PVOID pExceptRepRec) {
+    return NO_ERROR;
+}
 
 /* =========================================================================
  * 16-BIT EMULATED CORES (NE Subsystem Environment Marshalling)
@@ -822,3 +831,12 @@ uint32_t os2_Dos32SelToFlat(CPU386_STATE *cpu) {
     return os2_DosSelToFlat(args[0]);
 }
 
+uint32_t os2_Dos32ExitList(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosExitList(args[0], (PVOID)(uintptr_t)args[1]);
+}
+
+uint32_t os2_Dos32RaiseException(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosRaiseException((PVOID)(uintptr_t)args[0]);
+}

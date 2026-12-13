@@ -251,6 +251,9 @@ extern uint32_t os2_Dos32LoadModule(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32QueryProcAddr(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32FreeModule(CPU386_STATE *cpu);
 
+extern uint32_t os2_Dos32ExitList(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32RaiseException(CPU386_STATE *cpu);
+
 /* Helper to map standard OS/2 console handles to NT native handles */
 static inline HANDLE map_os2_handle_to_nt(ULONG hFile) {
     if (hFile == 1) return GetStdHandle(STD_OUTPUT_HANDLE);
@@ -523,6 +526,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("DOSCALLS", 282, "DOSWRITE",                   os2_Dos32Write);
         pfnRegister32("DOSCALLS", 283, "DOSEXECPGM",                 os2_Dos32ExecPgm);
         pfnRegister32("DOSCALLS", 291, "DOSQUERYCP",                 os2_Dos32QueryCp);
+        pfnRegister32("DOSCALLS", 296, "DOSEXITLIST",                os2_Dos32ExitList);
         pfnRegister32("DOSCALLS", 299, "DOSALLOCMEM",                os2_Dos32AllocMem);
         pfnRegister32("DOSCALLS", 304, "DOSFREEMEM",                 os2_Dos32FreeMem);
         pfnRegister32("DOSCALLS", 305, "DOSSETMEM",                  os2_Dos32SetMem);
@@ -555,7 +559,8 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("DOSCALLS", 348, "DOSQUERYSYSINFO",            os2_Dos32QuerySysInfo);
         pfnRegister32("DOSCALLS", 354, "DOSSETEXCEPTIONHANDLER",     os2_Dos32SetExceptionHandler);
         pfnRegister32("DOSCALLS", 355, "DOSUNSETEXCEPTIONHANDLER",   os2_Dos32UnsetExceptionHandler);
-        pfnRegister32("DOSCALLS", 382, "DOSSETSIGNALEXCEPTIONFOCUS", os2_Dos32SetSignalExceptionFocus);
+        pfnRegister32("DOSCALLS", 356, "DOSRAISEEXCEPTION",          os2_Dos32RaiseException);
+        pfnRegister32("DOSCALLS", 378, "DOSSETSIGNALEXCEPTIONFOCUS", os2_Dos32SetSignalExceptionFocus);
         pfnRegister32("DOSCALLS", 395, "DOSQUERYCTRYINFO",           os2_Dos32QueryCtryInfo);
         pfnRegister32("DOSCALLS", 425, "DOSFLATTOSEL",               os2_Dos32FlatToSel);
         pfnRegister32("DOSCALLS", 426, "DOSSELTOFLAT",               os2_Dos32SelToFlat);

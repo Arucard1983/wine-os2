@@ -46,6 +46,7 @@
 282 cdecl DosWrite(long ptr long ptr) os2_DosWrite
 283 cdecl DosExecPgm(ptr long long ptr ptr ptr ptr) os2_DosExecPgm
 291 cdecl DosQueryCp(long ptr ptr ptr) os2_DosQueryCp
+296 cdecl DosExitList(long ptr) os2_DosExitList
 299 cdecl DosAllocMem(ptr long long) os2_DosAllocMem
 304 cdecl DosFreeMem(ptr) os2_DosFreeMem
 305 cdecl DosSetMem(ptr long long) os2_DosSetMem
@@ -78,7 +79,8 @@
 348 cdecl DosQuerySysInfo(long long ptr long) os2_DosQuerySysInfo
 354 cdecl DosSetExceptionHandler(ptr) os2_DosSetExceptionHandler
 355 cdecl DosUnsetExceptionHandler(ptr) os2_DosUnsetExceptionHandler
-382 cdecl DosSetSignalExceptionFocus(long ptr) os2_DosSetSignalExceptionFocus
+356 cdecl DosRaiseException(ptr) os2_DosRaiseException
+378 cdecl DosSetSignalExceptionFocus(long ptr) os2_DosSetSignalExceptionFocus
 395 cdecl DosQueryCtryInfo(long ptr ptr ptr) os2_DosQueryCtryInfo
 425 cdecl DosFlatToSel(long) os2_DosFlatToSel
 426 cdecl DosSelToFlat(long) os2_DosSelToFlat
@@ -213,7 +215,8 @@
 20348 cdecl Dos32QuerySysInfo(ptr) os2_Dos32QuerySysInfo
 20354 cdecl Dos32SetExceptionHandler(ptr) os2_Dos32SetExceptionHandler
 20355 cdecl Dos32UnsetExceptionHandler(ptr) os2_Dos32UnsetExceptionHandler
-20382 cdecl Dos32SetSignalExceptionFocus(ptr) os2_Dos32SetSignalExceptionFocus
+20356 cdecl Dos32RaiseException(ptr) os2_Dos32RaiseException
+20378 cdecl Dos32SetSignalExceptionFocus(ptr) os2_Dos32SetSignalExceptionFocus
 20395 cdecl Dos32QueryCtryInfo(ptr) os2_Dos32QueryCtryInfo
 20425 cdecl Dos32FlatToSel(ptr) os2_Dos32FlatToSel
 20426 cdecl Dos32SelToFlat(ptr) os2_Dos32SelToFlat
