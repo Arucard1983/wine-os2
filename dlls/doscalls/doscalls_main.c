@@ -94,6 +94,7 @@ extern APIRET CDECL os2_DosResetBuffer(ULONG hFile);
 extern APIRET CDECL os2_DosCopy(const char* pszOld, const char* pszNew, ULONG option);
 extern APIRET CDECL os2_DosFindClose(ULONG hDir);
 extern APIRET CDECL os2_DosMove(const char* pszOld, const char* pszNew);
+extern APIRET CDECL os2_DosQueryFSInfo(ULONG ulDrive, ULONG ulInfoLevel, PVOID pBuf, ULONG cbBuf);
 
 /* System, Process & Semaphore Core Prototypes */
 extern APIRET CDECL os2_DosGetDateTime(PVOID pdt);
@@ -159,6 +160,7 @@ extern uint16_t os2_Dos16GetHugeShift(CPU286_Context* ctx);
 extern uint16_t os2_Dos16GetPID(CPU286_Context* ctx);
 extern uint16_t os2_Dos16BufReset(CPU286_Context* ctx);
 extern uint16_t os2_Dos16FindClose(CPU286_Context* ctx);
+extern uint16_t os2_Dos16QFSInfo(CPU286_Context* ctx);
 
 /* =========================================================================
  * EXTERNAL LINKS TO 32-BIT EMULATED HANDLERS (LX Subsystem)
@@ -175,6 +177,7 @@ extern uint32_t os2_Dos32QueryFileMode(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32SetFileMode(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32SetFileInfo(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32QueryHType(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryFSInfo(CPU386_STATE *cpu);
 
 extern uint32_t os2_Dos32AllocMem(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32FreeMem(CPU386_STATE *cpu);
@@ -451,6 +454,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("DOSCALLS", 72,  "DOSQCURDIR",        10, os2_Dos16QCurDir);
         pfnRegister("DOSCALLS", 74,  "DOSQFHANDSTATE",    6,  os2_Dos16QFHandState);
         pfnRegister("DOSCALLS", 75,  "DOSQFILEMODE",      6,  os2_Dos16QFileMode);
+        pfnRegister("DOSCALLS", 76, "DOSQFSINFO",         10, os2_Dos16QFSInfo);
         pfnRegister("DOSCALLS", 77,  "DOSQHANDTYPE",      10, os2_Dos16QHandType);
         pfnRegister("DOSCALLS", 80,  "DOSRMDIR",          8,  os2_Dos16RmDir);
         pfnRegister("DOSCALLS", 81,  "DOSSELECTDISK",     2,  os2_Dos16SelectDisk);

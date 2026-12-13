@@ -40,6 +40,7 @@
 273 cdecl DosOpen(ptr ptr ptr long long long long ptr) os2_DosOpen
 274 cdecl DosQueryCurrentDir(long ptr ptr) os2_DosQueryCurrentDir
 275 cdecl DosQueryCurrentDisk(ptr ptr) os2_DosQueryCurrentDisk
+278 cdecl DosQueryFSInfo(long long ptr long) os2_DosQueryFSInfo
 279 cdecl DosQueryFileInfo(long long ptr long) os2_DosQueryFileInfo
 281 cdecl DosRead(long ptr long ptr) os2_DosRead
 282 cdecl DosWrite(long ptr long ptr) os2_DosWrite
@@ -89,28 +90,37 @@
 10026 cdecl Dos16ResumeThread(ptr) os2_Dos16ResumeThread
 10027 cdecl Dos16SuspendThread(ptr) os2_Dos16SuspendThread
 10032 cdecl Dos16Sleep(ptr) os2_Dos16Sleep
+10033 cdecl Dos16GetDateTime(ptr) os2_Dos16GetDateTime
 10034 cdecl Dos16Allocseg(ptr) os2_Dos16Allocseg
 10038 cdecl Dos16ReAllocseg(ptr) os2_Dos16ReAllocseg
+10041 cdecl Dos16GetHugeShift(ptr) os2_Dos16GetHugeShift
 10049 cdecl Dos16GetMachineMode(ptr) os2_Dos16GetMachineMode
+10050 cdecl Dos16Beep(ptr) os2_Dos16Beep
 10052 cdecl Dos16DevConfig(ptr) os2_Dos16DevConfig
+10056 cdecl Dos16BufReset(ptr) os2_Dos16BufReset
 10057 cdecl Dos16ChDir(ptr) os2_Dos16ChDir
 10058 cdecl Dos16ChgFilePtr(ptr) os2_Dos16ChgFilePtr
 10059 cdecl Dos16Close(ptr) os2_Dos16Close
 10060 cdecl Dos16Delete(ptr) os2_Dos16Delete
+10063 cdecl Dos16FindClose(ptr) os2_Dos16FindClose
 10064 cdecl Dos16FindFirst(ptr) os2_Dos16FindFirst
 10065 cdecl Dos16FindNext(ptr) os2_Dos16FindNext
+10067 cdecl Dos16Move(ptr) os2_Dos16Move
 10068 cdecl Dos16NewSize(ptr) os2_Dos16NewSize
 10070 cdecl Dos16Open(ptr) os2_Dos16Open
 10071 cdecl Dos16QCurDisk(ptr) os2_Dos16QCurDisk
 10072 cdecl Dos16QCurDir(ptr) os2_Dos16QCurDir
 10073 cdecl Dos16QFHandState(ptr) os2_Dos16QFHandState
 10075 cdecl Dos16QFileMode(ptr) os2_Dos16QFileMode
+10076 cdecl Dos16QFSInfo(ptr) os2_Dos16QFSInfo
 10077 cdecl Dos16QHandType(ptr) os2_Dos16QHandType
+10080 cdecl Dos16RmDir(ptr) os2_Dos16RmDir
 10081 cdecl Dos16SelectDisk(ptr) os2_Dos16SelectDisk
 10083 cdecl Dos16SetFileInfo(ptr) os2_Dos16SetFileInfo
 10084 cdecl Dos16SetFileMode(ptr) os2_Dos16SetFileMode
 10089 cdecl Dos16SetVec(ptr) os2_Dos16SetVec
 10092 cdecl Dos16GetVersion(ptr) os2_Dos16GetVersion
+10094 cdecl Dos16GetPID(ptr) os2_Dos16GetPID
 10130 cdecl Dos16GetCp(ptr) os2_Dos16GetCp
 10137 cdecl Dos16Read(ptr) os2_Dos16Read
 10138 cdecl Dos16Write(ptr) os2_Dos16Write
@@ -164,6 +174,7 @@
 20273 cdecl Dos32Open(ptr) os2_Dos32Open
 20274 cdecl Dos32QueryCurrentDir(ptr) os2_Dos32QueryCurrentDir
 20275 cdecl Dos32QueryCurrentDisk(ptr) os2_Dos32QueryCurrentDisk
+20278 cdecl Dos32QueryFSInfo(ptr) os2_Dos32QueryFSInfo
 20279 cdecl Dos32QueryFileInfo(ptr) os2_Dos32QueryFileInfo
 20281 cdecl Dos32Read(ptr) os2_Dos32Read
 20282 cdecl Dos32Write(ptr) os2_Dos32Write

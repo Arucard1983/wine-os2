@@ -21,6 +21,16 @@ typedef struct _FILE_FS_DEVICE_INFORMATION {
     ULONG Characteristics;
 } FILE_FS_DEVICE_INFORMATION, *PFILE_FS_DEVICE_INFORMATION;
 
+#pragma pack(push, 1)
+typedef struct _OS2_FSALLOCATE {
+    ULONG  idFileSystem;
+    ULONG  cSectorUnit;
+    ULONG  cUnit;
+    ULONG  cUnitAvail;
+    USHORT cbSector;
+} OS2_FSALLOCATE, *POS2_FSALLOCATE;
+#pragma pack(pop)
+
 #define FILE_DEVICE_DISK             0x00000007
 #define FILE_DEVICE_DISK_FILE_SYSTEM 0x00000008
 
@@ -92,6 +102,59 @@ static void os2_dos_to_filetime(FDATE fdate, FTIME ftime, FILETIME *ft) {
 /* =========================================================================
  * MAIN OS/2 API
  * ========================================================================= */
+
+APIRET CDECL os2_DosQueryFSInfo(ULONG ulDrive, ULONG ulInfoLevel, PVOID pBuf, ULONG cbBuf) {
+    char root_path[8] = {0};
+
+    if (!pBuf || cbBuf == 0) return 87; /* ERROR_INVALID_PARAMETER */
+
+        if (ulDrive == 0) {
+            char cur_dir[MAX_PATH];
+            if (GetCurrentDirectoryA(sizeof(cur_dir), cur_dir) >= 3 && cur_dir[1] == ':') {
+                snprintf(root_path, sizeof(root_path), "%c:\\", cur_dir[0]);
+            } else {
+                strcpy(root_path, "C:\\");
+            }
+        } else if (ulDrive <= 26) {
+            snprintf(root_path, sizeof(root_path), "%c:\\", (char)('A' + ulDrive - 1));
+        } else {
+            return 15; /* ERROR_INVALID_DRIVE */
+        }
+
+        if (ulInfoLevel == 1) { /* FSIL_ALLOC */
+            if (cbBuf < sizeof(OS2_FSALLOCATE)) return 111; /* ERROR_BUFFER_OVERFLOW */
+
+                DWORD spc = 8, bps = 512, free_clust = 65536, tot_clust = 131072;
+            GetDiskFreeSpaceA(root_path, &spc, &bps, &free_clust, &tot_clust);
+
+            POS2_FSALLOCATE fsa = (POS2_FSALLOCATE)pBuf;
+            fsa->idFileSystem = 0;
+            fsa->cSectorUnit  = spc;
+            fsa->cUnit        = tot_clust;
+            fsa->cUnitAvail   = free_clust;
+            fsa->cbSector     = (USHORT)bps;
+            return NO_ERROR;
+        }
+        else if (ulInfoLevel == 2) { /* FSIL_VOLSER */
+            if (cbBuf < 6) return 111;
+            char vol_name[32] = "WINEOS2";
+            DWORD serial = 0x19940210;
+            GetVolumeInformationA(root_path, vol_name, sizeof(vol_name), &serial, NULL, NULL, NULL, 0);
+
+            memset(pBuf, 0, cbBuf);
+            *(ULONG*)pBuf = serial;
+            size_t len = strlen(vol_name);
+            if (len > 11) len = 11;
+            if (cbBuf >= 6 + len) {
+                *((BYTE*)pBuf + 4) = (BYTE)len;
+                memcpy((BYTE*)pBuf + 5, vol_name, len);
+            }
+            return NO_ERROR;
+        }
+
+        return 124; /* ERROR_INVALID_LEVEL */
+}
+
 
 APIRET CDECL os2_DosOpen(const char* pszFileName, PULONG phFile, PULONG pulAction,
                          ULONG cbFile, ULONG ulAttribute, ULONG fsOpenFlags,
@@ -562,6 +625,16 @@ APIRET CDECL os2_DosMove(const char* pszOld, const char* pszNew) {
                                                         * 32-BIT EMULATED CORES (LX Subsystem File Operations Marshalling)
                                                         * ========================================================================= */
 
+                                                       uint32_t os2_Dos32QueryFSInfo(CPU386_STATE *cpu) {
+                                                           uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+                                                           return os2_DosQueryFSInfo(
+                                                               args[0],                    /* ulDrive */
+                                                               args[1],                    /* ulInfoLevel */
+                                                               (PVOID)(uintptr_t)args[2],  /* pBuf */
+                                                                                     args[3]                     /* cbBuf */
+                                                           );
+                                                       }
+
                                                        uint32_t os2_Dos32Open(CPU386_STATE *cpu) {
                                                            uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
                                                            return os2_DosOpen(
@@ -936,4 +1009,18 @@ APIRET CDECL os2_DosMove(const char* pszOld, const char* pszNew) {
                                                        uint16_t os2_Dos16FindClose(CPU286_Context* ctx) {
                                                            uint16_t hDir = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
                                                            return (uint16_t)os2_DosFindClose((ULONG)hDir);
+                                                       }
+
+                                                       /* Ordinal #76: USHORT APIENTRY Dos16QFSInfo(USHORT usDrive, USHORT usLevel, PBYTE pbBuf, USHORT cbBuf) -> 10 bytes */
+                                                       uint16_t os2_Dos16QFSInfo(CPU286_Context* ctx) {
+                                                           uint16_t usDrive = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
+                                                           uint16_t usLevel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+                                                           uint16_t buf_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+                                                           uint16_t buf_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+                                                           uint16_t cbBuf   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
+                                                           void* host_buf = mode16to32(buf_sel, buf_off);
+                                                           if (!host_buf) return 87;
+
+                                                           return (uint16_t)os2_DosQueryFSInfo((ULONG)usDrive, (ULONG)usLevel, host_buf, (ULONG)cbBuf);
                                                        }

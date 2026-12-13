@@ -43,7 +43,8 @@ static BOOL read_wineos2_reg_string(const char* subkey, const char* value_name, 
     char raw_buf[4096];
     DWORD raw_size = sizeof(raw_buf);
 
-    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
+    {
         return FALSE;
     }
 
@@ -69,7 +70,8 @@ static DWORD read_wineos2_reg_dword(const char* subkey, const char* value_name, 
     DWORD type = 0, val = def_val, size = sizeof(DWORD);
     char str_buf[64];
 
-    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
+    {
         if (RegQueryValueExA(hKey, value_name, NULL, &type, (LPBYTE)&val, &size) == ERROR_SUCCESS && type == REG_DWORD) {
             RegCloseKey(hKey);
             return val;
