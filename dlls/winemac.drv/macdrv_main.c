@@ -431,12 +431,13 @@ static NTSTATUS macdrv_init(void *arg)
     setup_options();
     load_strings(params->strings);
 
-    if (macdrv_start_cocoa_app(NtGetTickCount()))
+    if (!macdrv_start_cocoa_app(NtGetTickCount()))
     {
         ERR("Failed to start Cocoa app main loop\n");
         return STATUS_UNSUCCESSFUL;
     }
 
+    macdrv_start_gcmouse_input();
     init_user_driver();
     return STATUS_SUCCESS;
 }

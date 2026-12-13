@@ -96,6 +96,7 @@ DECLARE_CLASS(WineStatusItem);
 DECLARE_CLASS(WineWindow);
 DECLARE_CLASS(CAMetalLayer);
 DECLARE_PROTO(MTLDevice);
+DECLARE_PROTO(MTLTexture);
 DECLARE_PROTO(WineMetalSwapChain);
 #undef DECLARE_INTERFACE
 
@@ -189,7 +190,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
     return point;
 }
 
-extern int macdrv_start_cocoa_app(unsigned long long tickcount);
+extern bool macdrv_start_cocoa_app(unsigned long long tickcount);
 extern void macdrv_beep(void);
 extern void macdrv_set_application_icon(CFArrayRef images);
 extern void macdrv_quit_reply(int reply);
@@ -238,8 +239,6 @@ struct macdrv_monitor
     CGRect rc_monitor;
     /* as RcWork in MONITORINFO struct after conversion by rect_from_cgrect */
     CGRect rc_work;
-    unsigned char *edid;
-    uint32_t edid_len;
     bool hdr_enabled;
 };
 
@@ -249,7 +248,7 @@ extern void macdrv_free_gpus(struct macdrv_gpu* gpus);
 extern int macdrv_get_adapters(uint64_t gpu_id, struct macdrv_adapter** adapters, int* count);
 extern void macdrv_free_adapters(struct macdrv_adapter* adapters);
 extern int macdrv_get_monitors(CGDirectDisplayID adapter_id, struct macdrv_monitor** monitors, int* count);
-extern void macdrv_free_monitors(struct macdrv_monitor* monitors, int monitor_count);
+extern CFDataRef macdrv_copy_display_edid(CGDirectDisplayID display_id);
 
 
 /* event */
@@ -261,10 +260,6 @@ enum {
     KEY_RELEASE,
     KEYBOARD_CHANGED,
     LOST_PASTEBOARD_OWNERSHIP,
-    MOUSE_BUTTON,
-    MOUSE_MOVED_RELATIVE,
-    MOUSE_MOVED_ABSOLUTE,
-    MOUSE_SCROLL,
     QUERY_EVENT,
     QUERY_EVENT_NO_PREEMPT_WAIT,
     REASSERT_WINDOW_POSITION,
@@ -320,26 +315,6 @@ typedef struct macdrv_event {
             bool                        iso_keyboard;
             TISInputSourceRef           input_source;
         }                                           keyboard_changed;
-        struct {
-            int             button;
-            bool            pressed;
-            int             x;
-            int             y;
-            unsigned long   time_ms;
-        }                                           mouse_button;
-        struct {
-            int             x;
-            int             y;
-            bool            drag;
-            unsigned long   time_ms;
-        }                                           mouse_moved;
-        struct {
-            int             x_scroll;
-            int             y_scroll;
-            int             x;
-            int             y;
-            unsigned long   time_ms;
-        }                                           mouse_scroll;
         struct {
             struct macdrv_query *query;
         }                                           query_event;
@@ -430,6 +405,8 @@ extern void macdrv_set_query_done(macdrv_query *query);
 extern int macdrv_register_hot_key(WineEventQueue *queue, unsigned int vkey, unsigned int mod_flags,
                                    unsigned int keycode, unsigned int modifiers);
 extern void macdrv_unregister_hot_key(WineEventQueue *queue, unsigned int vkey, unsigned int mod_flags);
+extern void macdrv_start_gcmouse_input(void);
+extern bool macdrv_gcmouse_input_active(void);
 
 
 /* window */
