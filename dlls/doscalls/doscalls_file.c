@@ -34,6 +34,22 @@ typedef struct _OS2_FSALLOCATE {
 #define FILE_DEVICE_DISK             0x00000007
 #define FILE_DEVICE_DISK_FILE_SYSTEM 0x00000008
 
+#pragma pack(push, 1)
+typedef struct _OS2_FILEFINDBUF16 {
+    FDATE  fdateCreation;    /* +0  (2B) */
+    FTIME  ftimeCreation;    /* +2  (2B) */
+    FDATE  fdateLastAccess;  /* +4  (2B) */
+    FTIME  ftimeLastAccess;  /* +6  (2B) */
+    FDATE  fdateLastWrite;   /* +8  (2B) */
+    FTIME  ftimeLastWrite;   /* +10 (2B) */
+    ULONG  cbFile;           /* +12 (4B) */
+    ULONG  cbFileAlloc;      /* +16 (4B) */
+    USHORT attrFile;         /* +20 (2B) */
+    UCHAR  cchName;          /* +22 (1B) */
+    CHAR   achName[256];     /* +23 ...  */
+} OS2_FILEFINDBUF16, *POS2_FILEFINDBUF16;
+#pragma pack(pop)
+
 
 /* Auxiliary function to convert DOS paths to NT native Object Manager paths (\??\) */
 static BOOL resolve_os2_path_via_wine(const char* os2_path, POBJECT_ATTRIBUTES poa, PUNICODE_STRING pus) {
@@ -97,6 +113,25 @@ static void os2_dos_to_filetime(FDATE fdate, FTIME ftime, FILETIME *ft) {
     if (SystemTimeToFileTime(&st, &local_ft)) {
         LocalFileTimeToFileTime(&local_ft, ft);
     }
+}
+
+static APIRET convert_ffb3_to_ffb16(const PFILEFINDBUF3 src32, void* dst16_raw, uint16_t cbBuf16) {
+    size_t needed = 23 + (size_t)src32->cchName + 1;
+    if (cbBuf16 < needed) return 111; /* ERROR_BUFFER_OVERFLOW */
+
+        POS2_FILEFINDBUF16 dst16 = (POS2_FILEFINDBUF16)dst16_raw;
+    dst16->fdateCreation   = src32->fdateCreation;
+    dst16->ftimeCreation   = src32->ftimeCreation;
+    dst16->fdateLastAccess = src32->fdateLastAccess;
+    dst16->ftimeLastAccess = src32->ftimeLastAccess;
+    dst16->fdateLastWrite  = src32->fdateLastWrite;
+    dst16->ftimeLastWrite  = src32->ftimeLastWrite;
+    dst16->cbFile          = src32->cbFile;
+    dst16->cbFileAlloc     = src32->cbFileAlloc;
+    dst16->attrFile        = (USHORT)(src32->attrFile & 0xFFFF);
+    dst16->cchName         = src32->cchName;
+    memcpy(dst16->achName, src32->achName, (size_t)src32->cchName + 1);
+    return NO_ERROR;
 }
 
 /* =========================================================================
@@ -834,30 +869,48 @@ APIRET CDECL os2_DosMove(const char* pszOld, const char* pszNew) {
                                                            APIRET rc = os2_DosDelete(host_name, reserved);
                                                            return (uint16_t)rc;
                                                        }
+                                                       /* Dos16FindFirst (#64) - Pascal: (PSZ pszFileSpec, PHDIR phDir, USHORT usAttribute,
+                                                        * PFILEFINDBUF pFindBuf, USHORT cbBuf, PUSHORT pcSearch, ULONG ulReserved) -> 24 bytes */
                                                        uint16_t os2_Dos16FindFirst(CPU286_Context* ctx) {
-                                                           uint16_t spec_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 16);
-                                                           uint16_t spec_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 14);
-                                                           uint16_t hdir_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 12);
-                                                           uint16_t hdir_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 10);
-                                                           uint16_t attr      = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
-                                                           uint16_t buf_sel   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
-                                                           uint16_t buf_off   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
-                                                           uint16_t count_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
-                                                           uint16_t count_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
-                                                           const char* host_spec = (const char*)mode16to32(spec_sel, spec_off);
+                                                           uint16_t spec_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 22);
+                                                           uint16_t spec_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 20);
+                                                           uint16_t hdir_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 18);
+                                                           uint16_t hdir_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 16);
+                                                           uint16_t attr      = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 14);
+                                                           uint16_t buf_sel   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 12);
+                                                           uint16_t buf_off   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 10);
+                                                           uint16_t cbBuf     = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
+                                                           uint16_t count_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+                                                           uint16_t count_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+                                                           uint32_t reserved  = *(uint32_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
+                                                           if (reserved != 0) return 87; /* ERROR_INVALID_PARAMETER */
+
+                                                               const char* host_spec = (const char*)mode16to32(spec_sel, spec_off);
                                                            uint16_t* host_hdir   = (uint16_t*)mode16to32(hdir_sel, hdir_off);
                                                            void* host_buf        = mode16to32(buf_sel, buf_off);
                                                            uint16_t* host_count  = (uint16_t*)mode16to32(count_sel, count_off);
+
                                                            if (!host_spec || !host_hdir || !host_buf || !host_count) return 87;
-                                                           ULONG hdir32 = (ULONG)*host_hdir;
-                                                           ULONG count32 = (ULONG)*host_count;
-                                                           APIRET rc = os2_DosFindFirst(host_spec, &hdir32, (ULONG)attr, host_buf, 0, &count32, 1);
+
+                                                           ULONG hdir32  = (*host_hdir == 0xFFFF) ? 0xFFFFFFFFUL : (ULONG)*host_hdir;
+                                                           ULONG count32 = 1;
+                                                           FILEFINDBUF3 tmp32 = { 0 };
+
+                                                           APIRET rc = os2_DosFindFirst(host_spec, &hdir32, (ULONG)attr, &tmp32, sizeof(tmp32), &count32, 1);
                                                            if (rc == NO_ERROR) {
-                                                               *host_hdir = (uint16_t)hdir32;
-                                                               *host_count = (uint16_t)count32;
+                                                               rc = convert_ffb3_to_ffb16(&tmp32, host_buf, cbBuf);
+                                                               if (rc == NO_ERROR) {
+                                                                   *host_hdir  = (uint16_t)hdir32;
+                                                                   *host_count = (uint16_t)count32;
+                                                               } else {
+                                                                   os2_DosFindClose(hdir32);
+                                                               }
                                                            }
                                                            return (uint16_t)rc;
                                                        }
+
+                                                       /* Dos16FindNext (#65) - Pascal: (HDIR hDir, PFILEFINDBUF pFindBuf, USHORT cbBuf, PUSHORT pcSearch) -> 12 bytes */
                                                        uint16_t os2_Dos16FindNext(CPU286_Context* ctx) {
                                                            uint16_t hDir      = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 10);
                                                            uint16_t buf_sel   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
@@ -865,16 +918,24 @@ APIRET CDECL os2_DosMove(const char* pszOld, const char* pszNew) {
                                                            uint16_t cbBuf     = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
                                                            uint16_t count_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
                                                            uint16_t count_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
                                                            void* host_buf       = mode16to32(buf_sel, buf_off);
                                                            uint16_t* host_count = (uint16_t*)mode16to32(count_sel, count_off);
                                                            if (!host_buf || !host_count) return 87;
-                                                           ULONG count32 = (ULONG)*host_count;
-                                                           APIRET rc = os2_DosFindNext((ULONG)hDir, host_buf, (ULONG)cbBuf, &count32);
+
+                                                           ULONG count32 = 1;
+                                                           FILEFINDBUF3 tmp32 = { 0 };
+
+                                                           APIRET rc = os2_DosFindNext((ULONG)hDir, &tmp32, sizeof(tmp32), &count32);
                                                            if (rc == NO_ERROR) {
-                                                               *host_count = (uint16_t)count32;
+                                                               rc = convert_ffb3_to_ffb16(&tmp32, host_buf, cbBuf);
+                                                               if (rc == NO_ERROR) {
+                                                                   *host_count = (uint16_t)count32;
+                                                               }
                                                            }
                                                            return (uint16_t)rc;
                                                        }
+
                                                        uint16_t os2_Dos16ChgFilePtr(CPU286_Context* ctx) {
                                                            uint16_t hFile      = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 10);
                                                            int32_t  ib         = *(int32_t*)mode16to32(ctx->ss, ctx->sp + 6);

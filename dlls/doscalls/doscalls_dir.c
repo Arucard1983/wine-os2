@@ -304,7 +304,7 @@ uint16_t os2_Dos16QCurDir(CPU286_Context* ctx) {
     uint16_t cb_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t cb_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
 
-    BYTE* host_buf     = (BYTE*)mode16to32(buf_sel, buf_off);
+    BYTE* host_buf = (buf_sel != 0) ? (BYTE*)mode16to32(buf_sel, buf_off) : NULL;
     uint16_t* host_cb  = (uint16_t*)mode16to32(cb_sel, cb_off);
     if (!host_cb) return 87;
 

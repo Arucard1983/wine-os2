@@ -23,18 +23,38 @@ extern OS2_LDT_ENTRY* virtual_ldt;
  * 32-BIT NATIVE CORES (LX Subsystem Memory Management - Pure NTDLL)
  * ========================================================================= */
 
-/* 32-bits OS/2 flags for DosAllocMem (ulFlags) */
+/* 32-bits OS/2 flags for DosAllocMem / DosSetMem (ulFlags) */
 #define OS2_PAG_READ      0x00000001  /* Read Permission */
 #define OS2_PAG_WRITE     0x00000002  /* Write Permission */
 #define OS2_PAG_EXECUTE   0x00000004  /* Execution Permission */
 #define OS2_PAG_GUARD     0x00000008  /* Guard Page (Stack guard pages) */
-#define OS2_OBJ_TILE      0x00000010  /* 16-bit compatible mapping (LDT) */
-#define OS2_PAG_COMMIT    0x00000010  /* On some version share bit or set 0x10 */
+#define OS2_PAG_COMMIT    0x00000010  /* Commit physical storage */
+#define OS2_PAG_DECOMMIT  0x00000020  /* Decommit physical storage */
+#define OS2_OBJ_TILE      0x00000040  /* 16-bit compatible mapping (LDT) */
+
+static ULONG os2_flags_to_nt_protect(ULONG ulFlags) {
+    ULONG protect;
+
+    if (ulFlags & OS2_PAG_EXECUTE) {
+        protect = (ulFlags & OS2_PAG_WRITE) ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ;
+    } else if (ulFlags & (OS2_PAG_READ | OS2_PAG_WRITE)) {
+        protect = (ulFlags & OS2_PAG_WRITE) ? PAGE_READWRITE : PAGE_READONLY;
+    } else {
+        /* Safe fallback: prevent PAGE_NOACCESS when CRT reserves without explicit R/W bits */
+        protect = PAGE_READWRITE;
+    }
+
+    if (ulFlags & OS2_PAG_GUARD) {
+        protect |= PAGE_GUARD;
+    }
+
+    return protect;
+}
 
 /* API call */
+/* DosAllocMem (#299) */
 APIRET CDECL os2_DosAllocMem(PVOID *ppBaseAddress, ULONG cbSize, ULONG ulFlags) {
-    ULONG protect = PAGE_NOACCESS;
-    SIZE_T region_size = cbSize;
+    SIZE_T region_size = (cbSize + 0xFFFU) & ~0xFFFU;
     NTSTATUS status;
     PVOID allocation_address = NULL;
 
@@ -42,31 +62,13 @@ APIRET CDECL os2_DosAllocMem(PVOID *ppBaseAddress, ULONG cbSize, ULONG ulFlags) 
         return 87; /* ERROR_INVALID_PARAMETER */
     }
 
-    /* 1. Mapping memory permission of OS/2 for Windows NT */
-    if (ulFlags & OS2_PAG_EXECUTE) {
-        if (ulFlags & OS2_PAG_WRITE)      protect = PAGE_EXECUTE_READWRITE;
-        else if (ulFlags & OS2_PAG_READ) protect = PAGE_EXECUTE_READ;
-        else                              protect = PAGE_EXECUTE;
-    } else {
-        if (ulFlags & OS2_PAG_WRITE)      protect = PAGE_READWRITE;
-        else if (ulFlags & OS2_PAG_READ) protect = PAGE_READONLY;
-        else                              protect = PAGE_NOACCESS;
-    }
+    ULONG protect = os2_flags_to_nt_protect(ulFlags);
 
-    /* Suport Native Guard if OS/2 requested */
-    if (ulFlags & OS2_PAG_GUARD) {
-        protect |= PAGE_GUARD;
-    }
-
-    /* 2. Settle the base adress
-       If the OS/2 program not specify an adress(default),
-       then NTDLL select a random free adress. */
-    if (ppBaseAddress && *ppBaseAddress != NULL) {
-        /* If the process support random allocation */
+    if (*ppBaseAddress != NULL) {
         allocation_address = *ppBaseAddress;
     }
 
-    /* 3. Call native memory allocation */
+    /* Always commit on host so CRTs scanning ahead without DosSetMem do not trigger #PF */
     status = NtAllocateVirtualMemory(NtCurrentProcess(),
                                      &allocation_address,
                                      0,
@@ -75,17 +77,41 @@ APIRET CDECL os2_DosAllocMem(PVOID *ppBaseAddress, ULONG cbSize, ULONG ulFlags) 
                                      protect);
 
     if (status != STATUS_SUCCESS) {
-        /* Mapping NT errors to OS/2 subsystem */
         if (status == STATUS_NO_MEMORY || status == STATUS_INSUFFICIENT_RESOURCES) {
             return 8; /* ERROR_NOT_ENOUGH_MEMORY */
         }
         return 87; /* ERROR_INVALID_PARAMETER */
     }
 
-    /* Return the linear adress to LX environment */
+    if (!(protect & PAGE_GUARD) && protect != PAGE_NOACCESS) {
+        memset(allocation_address, 0, region_size);
+    }
+
     *ppBaseAddress = allocation_address;
-    
-    return 0; /* NO_ERROR (0) */
+    return 0; /* NO_ERROR */
+}
+
+/* DosSetMem (#305) - Allows CRTs (Watcom/EMX/VAC++) to commit/change page protection */
+APIRET CDECL os2_DosSetMem(PVOID pBaseAddress, ULONG cbSize, ULONG ulFlags) {
+    if (!pBaseAddress || cbSize == 0) {
+        return 87; /* ERROR_INVALID_PARAMETER */
+    }
+
+    PVOID base = pBaseAddress;
+    SIZE_T region_size = (cbSize + 0xFFFU) & ~0xFFFU;
+    ULONG protect = os2_flags_to_nt_protect(ulFlags);
+    ULONG old_protect = 0;
+
+    if (ulFlags & OS2_PAG_DECOMMIT) {
+        NTSTATUS st = NtFreeVirtualMemory(NtCurrentProcess(), &base, &region_size, MEM_DECOMMIT);
+        return (st == STATUS_SUCCESS) ? 0 : 87;
+    }
+
+    /* Ensure pages are committed and apply updated protection */
+    NtAllocateVirtualMemory(NtCurrentProcess(), &base, 0, &region_size, MEM_COMMIT, protect);
+    NTSTATUS status = NtProtectVirtualMemory(NtCurrentProcess(), &base, &region_size, protect, &old_protect);
+
+    return (status == STATUS_SUCCESS) ? 0 : 87;
 }
 
 APIRET CDECL os2_DosFreeMem(PVOID pBaseAddress) {
@@ -109,6 +135,10 @@ uint32_t os2_Dos32FreeMem(CPU386_STATE *cpu) {
     return os2_DosFreeMem((PVOID)(uintptr_t)args[0]);
 }
 
+uint32_t os2_Dos32SetMem(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosSetMem((PVOID)(uintptr_t)args[0], args[1], args[2]);
+}
 
 /* =========================================================================
  * 16-BIT EMULATED CORES (NE Subsystem LDT Marshalling)

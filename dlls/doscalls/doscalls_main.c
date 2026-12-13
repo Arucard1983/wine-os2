@@ -181,6 +181,7 @@ extern uint32_t os2_Dos32QueryFSInfo(CPU386_STATE *cpu);
 
 extern uint32_t os2_Dos32AllocMem(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32FreeMem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SetMem(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32ExecPgm(CPU386_STATE *cpu);
 
 extern uint32_t os2_Dos32GetVersion(CPU386_STATE *cpu);
@@ -442,19 +443,19 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("DOSCALLS", 57,  "DOSCHDIR",          8,  os2_Dos16ChDir);
         pfnRegister("DOSCALLS", 58,  "DOSCHGFILEPTR",     12, os2_Dos16ChgFilePtr);
         pfnRegister("DOSCALLS", 59,  "DOSCLOSE",          2,  os2_Dos16Close);
-        pfnRegister("DOSCALLS", 60,  "DOSDELETE",         6,  os2_Dos16Delete);
+        pfnRegister("DOSCALLS", 60,  "DOSDELETE",         8,  os2_Dos16Delete);
         pfnRegister("DOSCALLS", 63,  "DOSFINDCLOSE",      2,  os2_Dos16FindClose);
-        pfnRegister("DOSCALLS", 64,  "DOSFINDFIRST",      20, os2_Dos16FindFirst);
+        pfnRegister("DOSCALLS", 64,  "DOSFINDFIRST",      24, os2_Dos16FindFirst);
         pfnRegister("DOSCALLS", 65,  "DOSFINDNEXT",       12, os2_Dos16FindNext);
         pfnRegister("DOSCALLS", 66,  "DOSMKDIR",          8,  os2_Dos16MkDir);
         pfnRegister("DOSCALLS", 67,  "DOSMOVE",           12, os2_Dos16Move);
         pfnRegister("DOSCALLS", 68,  "DOSNEWSIZE",        6,  os2_Dos16NewSize);
         pfnRegister("DOSCALLS", 70,  "DOSOPEN",           24, os2_Dos16Open);
-        pfnRegister("DOSCALLS", 71,  "DOSQCURDISK",       8,  os2_Dos16QCurDisk);
-        pfnRegister("DOSCALLS", 72,  "DOSQCURDIR",        10, os2_Dos16QCurDir);
+        pfnRegister("DOSCALLS", 71,  "DOSQCURDIR",        10, os2_Dos16QCurDir);
+        pfnRegister("DOSCALLS", 72,  "DOSQCURDISK",       8,  os2_Dos16QCurDisk);
         pfnRegister("DOSCALLS", 74,  "DOSQFHANDSTATE",    6,  os2_Dos16QFHandState);
-        pfnRegister("DOSCALLS", 75,  "DOSQFILEMODE",      6,  os2_Dos16QFileMode);
-        pfnRegister("DOSCALLS", 76, "DOSQFSINFO",         10, os2_Dos16QFSInfo);
+        pfnRegister("DOSCALLS", 75,  "DOSQFILEMODE",      12, os2_Dos16QFileMode);
+        pfnRegister("DOSCALLS", 76,  "DOSQFSINFO",        10, os2_Dos16QFSInfo);
         pfnRegister("DOSCALLS", 77,  "DOSQHANDTYPE",      10, os2_Dos16QHandType);
         pfnRegister("DOSCALLS", 80,  "DOSRMDIR",          8,  os2_Dos16RmDir);
         pfnRegister("DOSCALLS", 81,  "DOSSELECTDISK",     2,  os2_Dos16SelectDisk);
@@ -524,6 +525,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("DOSCALLS", 291, "DOSQUERYCP",                 os2_Dos32QueryCp);
         pfnRegister32("DOSCALLS", 299, "DOSALLOCMEM",                os2_Dos32AllocMem);
         pfnRegister32("DOSCALLS", 304, "DOSFREEMEM",                 os2_Dos32FreeMem);
+        pfnRegister32("DOSCALLS", 305, "DOSSETMEM",                  os2_Dos32SetMem);
         pfnRegister32("DOSCALLS", 311, "DOSCREATETHREAD",            os2_Dos32CreateThread);
         pfnRegister32("DOSCALLS", 312, "DOSGETINFOBLOCKS",           os2_Dos32GetInfoBlocks);
         pfnRegister32("DOSCALLS", 318, "DOSLOADMODULE",              os2_Dos32LoadModule);

@@ -48,6 +48,7 @@
 291 cdecl DosQueryCp(long ptr ptr ptr) os2_DosQueryCp
 299 cdecl DosAllocMem(ptr long long) os2_DosAllocMem
 304 cdecl DosFreeMem(ptr) os2_DosFreeMem
+305 cdecl DosSetMem(ptr long long) os2_DosSetMem
 311 cdecl DosCreateThread(ptr ptr long long long) os2_DosCreateThread
 312 cdecl DosGetInfoBlocks(ptr ptr) os2_DosGetInfoBlocks
 318 cdecl DosLoadModule(ptr long ptr ptr) os2_DosLoadModule
@@ -108,9 +109,9 @@
 10067 cdecl Dos16Move(ptr) os2_Dos16Move
 10068 cdecl Dos16NewSize(ptr) os2_Dos16NewSize
 10070 cdecl Dos16Open(ptr) os2_Dos16Open
-10071 cdecl Dos16QCurDisk(ptr) os2_Dos16QCurDisk
-10072 cdecl Dos16QCurDir(ptr) os2_Dos16QCurDir
-10073 cdecl Dos16QFHandState(ptr) os2_Dos16QFHandState
+10071 cdecl Dos16QCurDir(ptr) os2_Dos16QCurDir
+10072 cdecl Dos16QCurDisk(ptr) os2_Dos16QCurDisk
+10074 cdecl Dos16QFHandState(ptr) os2_Dos16QFHandState
 10075 cdecl Dos16QFileMode(ptr) os2_Dos16QFileMode
 10076 cdecl Dos16QFSInfo(ptr) os2_Dos16QFSInfo
 10077 cdecl Dos16QHandType(ptr) os2_Dos16QHandType
@@ -182,6 +183,7 @@
 20291 cdecl Dos32QueryCp(ptr) os2_Dos32QueryCp
 20299 cdecl Dos32AllocMem(ptr) os2_Dos32AllocMem
 20304 cdecl Dos32FreeMem(ptr) os2_Dos32FreeMem
+20305 cdecl Dos32SetMem(ptr) os2_Dos32SetMem
 20311 cdecl Dos32CreateThread(ptr) os2_Dos32CreateThread
 20312 cdecl Dos32GetInfoBlocks(ptr) os2_Dos32GetInfoBlocks
 20318 cdecl Dos32LoadModule(ptr) os2_Dos32LoadModule
