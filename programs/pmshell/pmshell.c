@@ -56,6 +56,7 @@ int main(int argc, char *argv[])
     }
 
     printf("[PMSHELL] System desktop shell environment loaded natively via Wine Registry entries.\n");
+    printf("[PMSHELL] This program should be visible using Wine's Task Manager.\n");
     printf("==================================================\n");
     fflush(stdout);
 
