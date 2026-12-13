@@ -1,7 +1,7 @@
 MODULE    = nls.dll
 IMPORTLIB = nls
 
-IMPORTS   = ntdll
+IMPORTS   = ntdll user32
 
 ENABLE_ARCHS = i386
 
