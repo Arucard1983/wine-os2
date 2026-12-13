@@ -118,7 +118,14 @@ INT_PTR CALLBACK TabConfigSysProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lP
 
         load_reg_string(HKEY_LOCAL_MACHINE, WINEOS2_REG_CFGSYS, "PROTSHELL", buf, sizeof(buf), "C:\\OS2\\PMSHELL.EXE");
         SetDlgItemTextA(hDlg, 205, buf);
+
+        load_reg_string(HKEY_LOCAL_MACHINE, WINEOS2_REG_CFGSYS, "PROTSHELL", buf, sizeof(buf), "C:\\OS2\\PMSHELL.EXE");
+        SetDlgItemTextA(hDlg, 205, buf);
+
+        load_reg_string(HKEY_LOCAL_MACHINE, WINEOS2_REG_CFGSYS, "IOPL", buf, sizeof(buf), "NO");
+        CheckDlgButton(hDlg, 206, (_stricmp(buf, "YES") == 0 || strcmp(buf, "1") == 0) ? BST_CHECKED : BST_UNCHECKED);
         return TRUE;
+
     }
     return FALSE;
 }
@@ -311,6 +318,8 @@ static void save_primary_tabs(void) {
         save_reg_dword(HKEY_LOCAL_MACHINE, WINEOS2_REG_CFGSYS, "THREADS", (DWORD)strtoul(buf, NULL, 10));GetDlgItemTextA(hTabPages[0], 204, buf, sizeof(buf));
         save_reg_string(HKEY_LOCAL_MACHINE, WINEOS2_REG_CFGSYS, "LIBPATH", REG_SZ, buf);GetDlgItemTextA(hTabPages[0], 205, buf, sizeof(buf));
         save_reg_string(HKEY_LOCAL_MACHINE, WINEOS2_REG_CFGSYS, "PROTSHELL", REG_EXPAND_SZ, buf);
+        BOOL iopl_checked = (IsDlgButtonChecked(hTabPages[0], 206) == BST_CHECKED);
+        save_reg_string(HKEY_LOCAL_MACHINE, WINEOS2_REG_CFGSYS, "IOPL", REG_SZ, iopl_checked ? "YES" : "NO");
     }if (hTabPages[1]) {
         GetDlgItemTextA(hTabPages[1], 301, buf, sizeof(buf));
         save_reg_string(HKEY_LOCAL_MACHINE, WINEOS2_REG_ENV, "PATH", REG_EXPAND_SZ, buf);GetDlgItemTextA(hTabPages[1], 302, buf, sizeof(buf));

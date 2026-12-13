@@ -44,6 +44,8 @@ BEGIN
     LTEXT           "Max Threads:", -1, 12, 51, 62, 10
     EDITTEXT        203, 78, 49, 55, 12, ES_AUTOHSCROLL | ES_NUMBER
 
+    AUTOCHECKBOX    "Enable IOPL=YES (Direct I/O)", 206, 140, 50, 136, 11
+
     GROUPBOX        "Virtual CONFIG.SYS Directives", -1, 4, 74, 278, 98
     LTEXT           "LIBPATH (DLL Search Order):", -1, 12, 88, 150, 10
     EDITTEXT        204, 12, 100, 262, 12, ES_AUTOHSCROLL
