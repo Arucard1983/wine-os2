@@ -1,1 +1,15 @@
-a
+MODULE    = pmshapi.dll
+IMPORTLIB = pmshapi
+
+IMPORTS   = user32 advapi32 ntdll
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	pmshapi_prf.c \
+	pmshapi_main.c
+
+SOURCES = \
+	pmshapi_main.c \
+	pmshapi_prf.c
+
