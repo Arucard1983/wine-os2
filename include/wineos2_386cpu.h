@@ -142,21 +142,22 @@ static inline void os2_pib_init(POS2_PIB pib, ULONG hmod, PCH cmd_line, PCH env_
 
 static inline POS2_TIB os2_tib_create(TID tid, uint32_t stack_top, uint32_t stack_limit) {
     PVOID base_addr = NULL;
-    SIZE_T region_size = sizeof(OS2_TIB);
+    /* Allocate 2 pages (8 KB) so EMX/Watcom TIB extension fields above sizeof(OS2_TIB) read cleanly as 0 */
+    SIZE_T region_size = 0x2000;
 
     NTSTATUS status = NtAllocateVirtualMemory(
         GetCurrentProcess(),
-        &base_addr,
-        0,
-        &region_size,
-        MEM_COMMIT | MEM_RESERVE,
-        PAGE_READWRITE
+                                              &base_addr,
+                                              0,
+                                              &region_size,
+                                              MEM_COMMIT | MEM_RESERVE,
+                                              PAGE_READWRITE
     );
 
     if (status != STATUS_SUCCESS || !base_addr) return NULL;
 
     POS2_TIB tib = (POS2_TIB)base_addr;
-    memset(tib, 0, sizeof(OS2_TIB));
+    memset(tib, 0, region_size);
 
     tib->tib_pexchain    = 0xFFFFFFFFU; /* End of SEH chain */
     tib->tib_pstack      = stack_top;
@@ -172,6 +173,7 @@ static inline POS2_TIB os2_tib_create(TID tid, uint32_t stack_top, uint32_t stac
 
     return tib;
 }
+
 
 static inline void os2_tib_destroy(POS2_TIB tib) {
     if (tib) {
@@ -286,6 +288,78 @@ static inline void cpu386_write_reg(CPU386_STATE *cpu, uint8_t reg_idx, uint32_t
     if (cpu->operand_size_16) cpu->reg16[reg_idx * 2] = (uint16_t)val;
     else cpu->reg32[reg_idx] = val;
 }
+
+static inline uint8_t cpu386_read_reg8(const CPU386_STATE *cpu, uint8_t reg_idx) {
+    /* 0=AL, 1=CL, 2=DL, 3=BL, 4=AH, 5=CH, 6=DH, 7=BH */
+    uint8_t base = reg_idx & 0x03;
+    uint8_t high = (reg_idx >> 2) & 0x01;
+    return cpu->reg8[(base * 4) + high];
+}
+
+static inline void cpu386_write_reg8(CPU386_STATE *cpu, uint8_t reg_idx, uint8_t val) {
+    uint8_t base = reg_idx & 0x03;
+    uint8_t high = (reg_idx >> 2) & 0x01;
+    cpu->reg8[(base * 4) + high] = val;
+}
+
+static inline uint8_t cpu386_read_rm8(const CPU386_STATE *cpu, const MODRM_DECODED *m) {
+    return m->is_reg ? cpu386_read_reg8(cpu, m->rm_reg) : *(uint8_t *)(uintptr_t)m->eff_addr;
+}
+
+static inline void cpu386_write_rm8(CPU386_STATE *cpu, const MODRM_DECODED *m, uint8_t val) {
+    if (m->is_reg) cpu386_write_reg8(cpu, m->rm_reg, val);
+    else *(uint8_t *)(uintptr_t)m->eff_addr = val;
+}
+
+static inline uint32_t cpu386_calc_parity(uint8_t lsb) {
+    lsb ^= lsb >> 4;
+    lsb ^= lsb >> 2;
+    lsb ^= lsb >> 1;
+    return (~lsb & 1U) ? 0x00000004U : 0U; /* PF = bit 2 */
+}
+
+static inline void cpu386_update_sub_flags8(CPU386_STATE *cpu, uint8_t dst, uint8_t src) {
+    uint32_t res = (uint32_t)dst - (uint32_t)src;
+    uint8_t r8 = (uint8_t)res;
+    cpu->eflags &= ~0x000008D5U; /* Clear CF, PF, AF, ZF, SF, OF */
+    if (dst < src) cpu->eflags |= 0x00000001U; /* CF */
+        cpu->eflags |= cpu386_calc_parity(r8);     /* PF */
+        if ((dst & 0x0F) < (src & 0x0F)) cpu->eflags |= 0x00000010U; /* AF */
+            if (r8 == 0) cpu->eflags |= 0x00000040U;   /* ZF */
+                if (r8 & 0x80) cpu->eflags |= 0x00000080U; /* SF */
+                    if (((dst ^ src) & 0x80) && ((dst ^ r8) & 0x80)) cpu->eflags |= 0x00000800U; /* OF */
+}
+
+static inline void cpu386_update_sub_flags32(CPU386_STATE *cpu, uint32_t dst, uint32_t src) {
+    uint32_t res = dst - src;
+    cpu->eflags &= ~0x000008D5U;
+    if (dst < src) cpu->eflags |= 0x00000001U;
+    cpu->eflags |= cpu386_calc_parity((uint8_t)res);
+    if ((dst & 0x0F) < (src & 0x0F)) cpu->eflags |= 0x00000010U;
+    if (res == 0) cpu->eflags |= 0x00000040U;
+    if (res & 0x80000000U) cpu->eflags |= 0x00000080U;
+    if (((dst ^ src) & 0x80000000U) && ((dst ^ res) & 0x80000000U)) cpu->eflags |= 0x00000800U;
+}
+
+static inline void cpu386_update_add_flags32(CPU386_STATE *cpu, uint32_t dst, uint32_t src) {
+    uint64_t res = (uint64_t)dst + (uint64_t)src;
+    uint32_t r32 = (uint32_t)res;
+    cpu->eflags &= ~0x000008D5U;
+    if (res > 0xFFFFFFFFULL) cpu->eflags |= 0x00000001U;
+    cpu->eflags |= cpu386_calc_parity((uint8_t)r32);
+    if (((dst & 0x0F) + (src & 0x0F)) > 0x0F) cpu->eflags |= 0x00000010U;
+    if (r32 == 0) cpu->eflags |= 0x00000040U;
+    if (r32 & 0x80000000U) cpu->eflags |= 0x00000080U;
+    if (!((dst ^ src) & 0x80000000U) && ((dst ^ r32) & 0x80000000U)) cpu->eflags |= 0x00000800U;
+}
+
+static inline void cpu386_update_logic_flags32(CPU386_STATE *cpu, uint32_t res) {
+    cpu->eflags &= ~0x000008D5U;
+    cpu->eflags |= cpu386_calc_parity((uint8_t)res);
+    if (res == 0) cpu->eflags |= 0x00000040U;
+    if (res & 0x80000000U) cpu->eflags |= 0x00000080U;
+}
+
 
 /* ============================================================================
  * 5. THREAD INITIALIZATION, EXIT CONTROL & SINGLE-STEP INTERPRETER
@@ -430,6 +504,101 @@ static inline int cpu386_step(CPU386_STATE *cpu) {
             cpu->eip += 2;
             break;
         }
+        case 0x38: { /* CMP r/m8, r8 */
+            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+            cpu386_update_sub_flags8(cpu, cpu386_read_rm8(cpu, &m), cpu386_read_reg8(cpu, m.reg));
+            cpu->eip += 1 + m.bytes_used;
+            break;
+        }
+        case 0x39: { /* CMP r/m32, r32 */
+            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+            uint32_t dst = cpu386_read_rm(cpu, &m);
+            uint32_t src = cpu386_read_reg(cpu, m.reg);
+            if (cpu->operand_size_16) cpu386_update_sub_flags32(cpu, (uint32_t)(int16_t)dst, (uint32_t)(int16_t)src);
+            else cpu386_update_sub_flags32(cpu, dst, src);
+            cpu->eip += 1 + m.bytes_used;
+            break;
+        }
+        case 0x3A: { /* CMP r8, r/m8 */
+            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+            cpu386_update_sub_flags8(cpu, cpu386_read_reg8(cpu, m.reg), cpu386_read_rm8(cpu, &m));
+            cpu->eip += 1 + m.bytes_used;
+            break;
+        }
+        case 0x3B: { /* CMP r32, r/m32 */
+            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+            uint32_t dst = cpu386_read_reg(cpu, m.reg);
+            uint32_t src = cpu386_read_rm(cpu, &m);
+            if (cpu->operand_size_16) cpu386_update_sub_flags32(cpu, (uint32_t)(int16_t)dst, (uint32_t)(int16_t)src);
+            else cpu386_update_sub_flags32(cpu, dst, src);
+            cpu->eip += 1 + m.bytes_used;
+            break;
+        }
+        case 0x80: { /* GRP1 r/m8, imm8 */
+            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+            uint8_t dst = cpu386_read_rm8(cpu, &m);
+            uint8_t imm = code[1 + m.bytes_used];
+            switch (m.reg) {
+                case 0: cpu386_write_rm8(cpu, &m, dst + imm); break;
+                case 1: cpu386_write_rm8(cpu, &m, dst | imm); break;
+                case 4: cpu386_write_rm8(cpu, &m, dst & imm); break;
+                case 5: cpu386_update_sub_flags8(cpu, dst, imm); cpu386_write_rm8(cpu, &m, dst - imm); break;
+                case 6: cpu386_write_rm8(cpu, &m, dst ^ imm); break;
+                case 7: cpu386_update_sub_flags8(cpu, dst, imm); break; /* CMP */
+                default:
+                    fprintf(stderr, "[CPU386] Unimplemented 0x80 /%u at EIP=0x%08X\n", m.reg, cpu->eip);
+                    cpu->running = false;
+                    return -1;
+            }
+            cpu->eip += 2 + m.bytes_used;
+            break;
+        }
+                case 0x81:   /* GRP1 r/m32, imm32 */
+                case 0x83: { /* GRP1 r/m32, imm8 (sign-extended) */
+                    MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+                    uint32_t dst = cpu386_read_rm(cpu, &m);
+                    uint32_t imm = 0;
+                    uint8_t imm_len = 0;
+                    if (op == 0x83) {
+                        imm = (uint32_t)(int32_t)(int8_t)code[1 + m.bytes_used];
+                        imm_len = 1;
+                    } else if (cpu->operand_size_16) {
+                        uint16_t imm16 = 0;
+                        memcpy(&imm16, code + 1 + m.bytes_used, 2);
+                        imm = (uint32_t)(int32_t)(int16_t)imm16;
+                        imm_len = 2;
+                    } else {
+                        memcpy(&imm, code + 1 + m.bytes_used, 4);
+                        imm_len = 4;
+                    }
+                    switch (m.reg) {
+                        case 0: cpu386_update_add_flags32(cpu, dst, imm); cpu386_write_rm(cpu, &m, dst + imm); break;
+                        case 1: cpu386_update_logic_flags32(cpu, dst | imm); cpu386_write_rm(cpu, &m, dst | imm); break;
+                        case 4: cpu386_update_logic_flags32(cpu, dst & imm); cpu386_write_rm(cpu, &m, dst & imm); break;
+                        case 5: cpu386_update_sub_flags32(cpu, dst, imm); cpu386_write_rm(cpu, &m, dst - imm); break;
+                        case 6: cpu386_update_logic_flags32(cpu, dst ^ imm); cpu386_write_rm(cpu, &m, dst ^ imm); break;
+                        case 7: cpu386_update_sub_flags32(cpu, dst, imm); break; /* CMP */
+                        default:
+                            fprintf(stderr, "[CPU386] Unimplemented 0x%02X /%u at EIP=0x%08X\n", op, m.reg, cpu->eip);
+                            cpu->running = false;
+                            return -1;
+                    }
+                    cpu->eip += 1 + m.bytes_used + imm_len;
+                    break;
+                }
+                        case 0x88: { /* MOV r/m8, r8 */
+                            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+                            cpu386_write_rm8(cpu, &m, cpu386_read_reg8(cpu, m.reg));
+                            cpu->eip += 1 + m.bytes_used;
+                            break;
+                        }
+                        case 0x8A: { /* MOV r8, r/m8 */
+                            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+                            cpu386_write_reg8(cpu, m.reg, cpu386_read_rm8(cpu, &m));
+                            cpu->eip += 1 + m.bytes_used;
+                            break;
+                        }
+
         case 0x89: { /* MOV r/m32, reg32 */
             MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
             cpu386_write_rm(cpu, &m, cpu386_read_reg(cpu, m.reg));

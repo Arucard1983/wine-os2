@@ -4000,6 +4000,32 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                 memcpy(&val, dest, 2);
 
                 switch (sub_op) {
+                    case 0: { /* ROL Ev, 1/CL (Rotate Left) */
+                        for (uint8_t i = 0; i < count; i++) {
+                            uint8_t bit15 = (val >> 15) & 1;
+                            val = (val << 1) | bit15;
+                            if (bit15) ctx->flags |= CF_MASK; else ctx->flags &= ~CF_MASK;
+                        }
+                        if (count == 1) {
+                            uint8_t bit15 = (val >> 15) & 1;
+                            uint8_t cf = IS_CF_SET(ctx) ? 1 : 0;
+                            if (bit15 != cf) ctx->flags |= OF_MASK; else ctx->flags &= ~OF_MASK;
+                        }
+                        break;
+                    }
+                    case 1: { /* ROR Ev, 1/CL (Rotate Right) */
+                        for (uint8_t i = 0; i < count; i++) {
+                            uint8_t bit0 = val & 1;
+                            val = (val >> 1) | ((uint16_t)bit0 << 15);
+                            if (bit0) ctx->flags |= CF_MASK; else ctx->flags &= ~CF_MASK;
+                        }
+                        if (count == 1) {
+                            uint8_t bit15 = (val >> 15) & 1;
+                            uint8_t bit14 = (val >> 14) & 1;
+                            if (bit15 != bit14) ctx->flags |= OF_MASK; else ctx->flags &= ~OF_MASK;
+                        }
+                        break;
+                    }
                     case 2: { /* RCL (Rotate through Carry Left) */
                         uint32_t rcl_val = val;
                         for (uint8_t i = 0; i < count; i++) {
