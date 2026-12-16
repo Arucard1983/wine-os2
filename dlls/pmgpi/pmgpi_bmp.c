@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "os2types.h"
+#include "wineos2_286cpu.h"
 #include "wineos2_386cpu.h"
 
 #define OS2_RT_BITMAP 2
@@ -89,3 +90,32 @@ uint32_t CDECL os2_Gpi32DeleteBitmap(CPU386_STATE *cpu) {
     return (uint32_t)os2_Gpi32DeleteBitmap(args[0]);
 }
 
+/* =========================================================================
+ * 16-BIT NE THUNKS (CPU286_Context - Pascal Calling Convention)
+ * ========================================================================= */
+
+/*
+ * Gpi16LoadBitmap (Ordinal 121 em OS/2 1.x PMGPI)
+ * HBITMAP APIENTRY GpiLoadBitmap(HPS hps, HMODULE hmod, USHORT idBitmap, LONG lWidth, LONG lHeight)
+ * Parameter total size: 4 + 4 + 2 + 4 + 4 = 18 bytes
+ */
+uint32_t CDECL os2_Gpi16LoadBitmap(CPU286_Context *ctx) {
+    uint32_t hps      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 14);
+    uint32_t hmod     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t idBitmap = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    int32_t  lWidth   = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+    int32_t  lHeight  = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    return (uint32_t)os2_GpiLoadBitmap(hps, hmod, (ULONG)idBitmap, (LONG)lWidth, (LONG)lHeight);
+}
+
+/*
+ * Gpi16DeleteBitmap (Ordinal 119 em OS/2 1.x PMGPI)
+ * BOOL APIENTRY GpiDeleteBitmap(HBITMAP hbm)
+ * Parameter total size: 4 bytes
+ */
+uint16_t CDECL os2_Gpi16DeleteBitmap(CPU286_Context *ctx) {
+    uint32_t hbm = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    return os2_GpiDeleteBitmap(hbm) ? 1 : 0;
+}

@@ -7,9 +7,11 @@ ENABLE_ARCHS = i386
 
 C_SRCS = \
 	pmgpi_bmp.c \
+	pmgpi_draw.c \
 	pmgpi_main.c
 
 SOURCES = \
 	pmgpi_bmp.c \
+	pmgpi_draw.c \
 	pmgpi_main.c
 

@@ -9,19 +9,41 @@
 #include <stdio.h>
 
 #include "os2types.h"
+#include "wineos2_286cpu.h"
 #include "wineos2_386cpu.h"
 
+OS2_LDT_ENTRY* virtual_ldt = NULL;
 OS2_SYSCALL32_ENTRY* virtual_syscall32 = NULL;
+typedef void* (CDECL *PFN_wineos2_get_ldt_ptr)(void);
+typedef uint16_t (CDECL *PFN_wineos2_register_callgate)(const char* mod_name, uint16_t ordinal, const char* func_name, uint16_t param_bytes, void* thunk_ptr);
 
 typedef void* (CDECL *PFN_wineos2_get_syscall32_ptr)(void);
 typedef uint32_t (CDECL *PFN_wineos2_register_syscall32)(const char* mod_name, uint32_t ordinal, const char* func_name, void* thunk_ptr);
 
 extern uint32_t CDECL os2_Gpi32DeleteBitmap(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Gpi32LoadBitmap(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Gpi32SetColor(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Gpi32Move(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Gpi32Line(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Gpi32CharStringAt(CPU386_STATE *cpu);
+
+extern uint16_t CDECL os2_Gpi16DeleteBitmap(CPU286_Context *ctx);
+extern uint32_t CDECL os2_Gpi16LoadBitmap(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Gpi16CharStringAt(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Gpi16Line(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Gpi16Move(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Gpi16SetColor(CPU286_Context *ctx);
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
         HMODULE hCore;
+
+        PFN_wineos2_register_callgate pfnRegister;
+
+        PFN_wineos2_get_ldt_ptr pfnGetLdt = (PFN_wineos2_get_ldt_ptr)GetProcAddress(hCore, "wineos2_get_ldt_ptr");
+        if (pfnGetLdt) virtual_ldt = (OS2_LDT_ENTRY*)pfnGetLdt();
+
+
         PFN_wineos2_get_syscall32_ptr pfnGetSyscall32;
         PFN_wineos2_register_syscall32 pfnRegister32;
 
@@ -30,11 +52,22 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         hCore = GetModuleHandleA(NULL);
         if (!hCore) return FALSE;
 
+        pfnRegister = (PFN_wineos2_register_callgate)GetProcAddress(hCore, "wineos2_register_callgate");
+        if (!pfnRegister) return FALSE;
+
         pfnGetSyscall32 = (PFN_wineos2_get_syscall32_ptr)GetProcAddress(hCore, "wineos2_get_syscall32_ptr");
         if (pfnGetSyscall32) virtual_syscall32 = (OS2_SYSCALL32_ENTRY*)pfnGetSyscall32();
 
         pfnRegister32 = (PFN_wineos2_register_syscall32)GetProcAddress(hCore, "wineos2_register_syscall32");
         if (!pfnRegister32) return FALSE;
+
+
+        pfnRegister("PMGPI", 119, "GPIDELETEBITMAP", 4,  os2_Gpi16DeleteBitmap);
+        pfnRegister("PMGPI", 121, "GPILOADBITMAP",   18, os2_Gpi16LoadBitmap);
+        pfnRegister("PMGPI", 145, "GPISETCOLOR",     8,  os2_Gpi16SetColor);
+        pfnRegister("PMGPI", 153, "GPIMOVE",         8,  os2_Gpi16Move);
+        pfnRegister("PMGPI", 154, "GPILINE",         8,  os2_Gpi16Line);
+        pfnRegister("PMGPI", 161, "GPICHARSTRINGAT", 16, os2_Gpi16CharStringAt);
 
         pfnRegister32("PMGPI", 377, "GPIDELETEBITMAP", os2_Gpi32DeleteBitmap);
         pfnRegister32("PMGPI", 399, "GPILOADBITMAP",   os2_Gpi32LoadBitmap);
