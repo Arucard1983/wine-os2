@@ -9,6 +9,15 @@
 117 cdecl PrfQueryProfileData(long ptr ptr ptr ptr) os2_PrfQueryProfileData
 118 cdecl PrfWriteProfileData(long ptr ptr ptr long) os2_PrfWriteProfileData
 
+
+# =========================================================================
+# 16-BIT NATIVE OS/2 THUNKS (NE Subsystem - Offset 10000)
+# =========================================================================
+20033 cdecl Prf16QueryProfileString(ptr) os2_Prf16QueryProfileString
+20034 cdecl Prf16WriteProfileString(ptr) os2_Prf16WriteProfileString
+20037 cdecl Prf16QueryProfileData(ptr) os2_Prf16QueryProfileData
+20038 cdecl Prf16WriteProfileData(ptr) os2_Prf16WriteProfileData
+
 # =========================================================================
 # 32-BIT NATIVE OS/2 THUNKS (LX Subsystem - Offset 20000)
 # =========================================================================
