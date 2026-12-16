@@ -558,7 +558,8 @@ int lx_process_object_pages(FILE* file, uint32_t lx_base, LX_HEADER_INTERNAL* hd
         if (!obj_host_base || obj->num_pages == 0) continue;
 
         /* Garanties that all objects are committed and writable */
-         SIZE_T total_obj_bytes = (SIZE_T)obj->num_pages * page_size;
+        SIZE_T pages_bytes = (SIZE_T)obj->num_pages * page_size;
+        SIZE_T total_obj_bytes = (obj->size > pages_bytes) ? obj->size : pages_bytes;
         if (!VirtualAlloc(obj_host_base, total_obj_bytes, MEM_COMMIT, PAGE_READWRITE)) {
             for (uint32_t k = 0; k < obj->num_pages; k++) {
                 uint8_t* page_ptr = obj_host_base + (k * page_size);

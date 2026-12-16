@@ -352,9 +352,8 @@ int wineos2_execute_lx_process_win32(FILE* file, uint32_t ne_lfanew, uint32_t ac
         if (lx_objects[i].size == 0) continue;
 
         SIZE_T page_sz = lx_hdr.page_size ? lx_hdr.page_size : 4096;
-        SIZE_T alloc_sz = (lx_objects[i].num_pages > 0)
-        ? ((SIZE_T)lx_objects[i].num_pages * page_sz)
-        : lx_objects[i].size;
+        SIZE_T pages_bytes = (SIZE_T)lx_objects[i].num_pages * page_sz;
+        SIZE_T alloc_sz = (lx_objects[i].size > pages_bytes) ? lx_objects[i].size : pages_bytes;
 
         allocated_address = VirtualAlloc((LPVOID)(uintptr_t)lx_objects[i].base_addr,
                                          alloc_sz, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
@@ -387,7 +386,8 @@ int wineos2_execute_lx_process_win32(FILE* file, uint32_t ne_lfanew, uint32_t ac
         if (allocated_objects[i].host_address && lx_objects[i].num_pages > 0) {
             DWORD old_prot = 0;
             DWORD final_prot = lx_flags_to_win32_protect(lx_objects[i].flags);
-            SIZE_T region_sz = (SIZE_T)lx_objects[i].num_pages * (lx_hdr.page_size ? lx_hdr.page_size : 4096);
+            SIZE_T pages_bytes = (SIZE_T)lx_objects[i].num_pages * (lx_hdr.page_size ? lx_hdr.page_size : 4096);
+            SIZE_T region_sz = (lx_objects[i].size > pages_bytes) ? lx_objects[i].size : pages_bytes;
             VirtualProtect(allocated_objects[i].host_address, region_sz, final_prot, &old_prot);
         }
     }
