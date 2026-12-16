@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "os2types.h"
+#include "wineos2_286cpu.h"
 #include "wineos2_386cpu.h"
 
 #pragma pack(push, 1)
@@ -27,12 +28,93 @@ typedef struct _OS2_QMSG {
     OS2_POINTL ptl;
     ULONG      reserved;
 } OS2_QMSG, *POS2_QMSG;
+
+typedef struct _OS2_QMSG16 {
+    ULONG      hwnd;
+    uint16_t   msg;
+    ULONG      mp1;
+    ULONG      mp2;
+    ULONG      time;
+    OS2_POINTL ptl;
+} OS2_QMSG16, *POS2_QMSG16;
 #pragma pack(pop)
 
 #define OS2_WM_QUIT 0x002A
 
 static ULONG g_next_hab = 0x00010001U;
 static ULONG g_next_hmq = 0x00020001U;
+
+static DWORD g_tls_cpu286 = TLS_OUT_OF_INDEXES;
+
+/*16-bit helpers */
+
+static inline uint16_t ret32_to_286(CPU286_Context *ctx, uint32_t val) {
+    ctx->dx = (uint16_t)((val >> 16) & 0xFFFF);
+    return (uint16_t)(val & 0xFFFF);
+}
+
+void pmwin_bind_cpu286(CPU286_Context *ctx) {
+    if (g_tls_cpu286 == TLS_OUT_OF_INDEXES) {
+        g_tls_cpu286 = TlsAlloc();
+    }
+    if (g_tls_cpu286 != TLS_OUT_OF_INDEXES && ctx) {
+        TlsSetValue(g_tls_cpu286, ctx);
+    }
+}
+
+CPU286_Context *pmwin_get_cpu286(void) {
+    if (g_tls_cpu286 == TLS_OUT_OF_INDEXES) return NULL;
+    return (CPU286_Context *)TlsGetValue(g_tls_cpu286);
+}
+
+ULONG pmwin_call_wndproc16(uint16_t wp_sel, uint16_t wp_off,
+                           ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
+    CPU286_Context *ctx = pmwin_get_cpu286();
+    if (!ctx || (!wp_sel && !wp_off)) {
+        return os2_WinDefWindowProc(hwnd, msg, mp1, mp2);
+    }
+
+    /* 1. Store current context (Enbale reentrance during SendMsg/GetMsg) */
+    CPU286_Context saved_ctx = *ctx;
+
+    /* 2. Stack sentined return (CS=0xFFFF, IP=0xFFFF) */
+    cpu286_push16(ctx, 0xFFFF);
+    cpu286_push16(ctx, 0xFFFF);
+
+    /* 3. Stack Pascal arguments from WndProc of OS/2 1.x (14 bytes total):
+     *    MRESULT EXPENTRY WndProc(HWND hwnd, USHORT msg, MPARAM mp1, MPARAM mp2)
+     *    Order from left to tight -> mp2 left in the middle (SP+0) */
+    cpu286_push16(ctx, (uint16_t)(hwnd >> 16));
+    cpu286_push16(ctx, (uint16_t)(hwnd & 0xFFFF));
+    cpu286_push16(ctx, (uint16_t)(msg & 0xFFFF));
+    cpu286_push16(ctx, (uint16_t)(mp1 >> 16));
+    cpu286_push16(ctx, (uint16_t)(mp1 & 0xFFFF));
+    cpu286_push16(ctx, (uint16_t)(mp2 >> 16));
+    cpu286_push16(ctx, (uint16_t)(mp2 & 0xFFFF));
+
+    /* 4. Configure CS:IP to the 16-bit window procedure */
+    ctx->cs = wp_sel;
+    ctx->ip = wp_off;
+    ctx->rep_prefix   = 0;
+    ctx->seg_override = 0;
+    ctx->lock_prefix  = 0;
+
+    /* 5. Execute 286 instructions until RETF 14 reaches 0xFFFF:0xFFFF sentinel */
+    uint32_t step_guard = 0;
+    while (!(ctx->cs == 0xFFFF && ctx->ip == 0xFFFF)) {
+        cpu286_execute_opcode(ctx);
+        if (++step_guard > 2000000U) {
+            printf("[PMWIN CRITICAL] Infinite loop detected on WndProc16 %04X:%04X\n", wp_sel, wp_off);
+            break;
+        }
+    }
+
+    /* 6. Capture 32-bits MRESULT (DX:AX) and restore previous context */
+    ULONG mresult = ((ULONG)ctx->dx << 16) | (ULONG)ctx->ax;
+    *ctx = saved_ctx;
+
+    return mresult;
+}
 
 /* Win32Initialize (#763) */
 ULONG CDECL os2_WinInitialize(ULONG flOptions) {
@@ -151,3 +233,88 @@ uint32_t CDECL os2_Win32DispatchMsg(CPU386_STATE *cpu) {
     return (uint32_t)os2_WinDispatchMsg(args[0], (POS2_QMSG)(uintptr_t)args[1]);
 }
 
+/* =========================================================================
+ * 16-BIT NE THUNKS (CPU286_Context - Pascal Calling Convention)
+ * ========================================================================= */
+
+/* Win16Initialize (Ord 1) - HAB APIENTRY WinInitialize(USHORT fsOptions) -> 2 bytes */
+uint32_t CDECL os2_Win16Initialize(CPU286_Context *ctx) {
+    pmwin_bind_cpu286(ctx);
+    uint16_t fsOptions = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return (uint32_t)os2_WinInitialize((ULONG)fsOptions);
+}
+
+/* Win16Terminate (Ord 2) - BOOL APIENTRY WinTerminate(HAB hab) -> 4 bytes */
+uint16_t CDECL os2_Win16Terminate(CPU286_Context *ctx) {
+    uint32_t hab = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinTerminate(hab) ? 1 : 0;
+}
+
+/* Win16CreateMsgQueue (Ord 3) - HMQ APIENTRY WinCreateMsgQueue(HAB hab, SHORT cmsg) -> 6 bytes */
+uint32_t CDECL os2_Win16CreateMsgQueue(CPU286_Context *ctx) {
+    uint32_t hab  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    int16_t  cmsg = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+    return (uint32_t)os2_WinCreateMsgQueue(hab, (LONG)cmsg);
+}
+
+/* Win16DestroyMsgQueue (Ord 4) - BOOL APIENTRY WinDestroyMsgQueue(HMQ hmq) -> 4 bytes */
+uint16_t CDECL os2_Win16DestroyMsgQueue(CPU286_Context *ctx) {
+    uint32_t hmq = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinDestroyMsgQueue(hmq) ? 1 : 0;
+}
+
+/* Win16SetCp (Ord 198) - BOOL APIENTRY WinSetCp(HMQ hmq, USHORT idCodePage) -> 6 bytes */
+uint16_t CDECL os2_Win16SetCp(CPU286_Context *ctx) {
+    uint32_t hmq        = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t idCodePage = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinSetCp(hmq, (ULONG)idCodePage) ? 1 : 0;
+}
+
+/* Win16GetMsg (Ord 65) - BOOL APIENTRY WinGetMsg(HAB hab, PQMSG pqmsg, HWND hwndFilter, USHORT msgFirst, USHORT msgLast) -> 16 bytes */
+uint16_t CDECL os2_Win16GetMsg(CPU286_Context *ctx) {
+    pmwin_bind_cpu286(ctx);
+    uint32_t hab      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 12);
+    uint16_t qmsg_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t qmsg_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint32_t hwndFlt  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t msgFirst = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t msgLast  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    POS2_QMSG16 pq16 = (qmsg_sel || qmsg_off) ? (POS2_QMSG16)mode16to32(qmsg_sel, qmsg_off) : NULL;
+    OS2_QMSG q32;
+    BOOL32 rc;
+
+    if (!pq16) return 0;
+
+    rc = os2_WinGetMsg(hab, &q32, hwndFlt, (ULONG)msgFirst, (ULONG)msgLast);
+    pq16->hwnd = q32.hwnd;
+    pq16->msg  = (uint16_t)q32.msg;
+    pq16->mp1  = q32.mp1;
+    pq16->mp2  = q32.mp2;
+    pq16->time = q32.time;
+    pq16->ptl  = q32.ptl;
+
+    return rc ? 1 : 0;
+}
+
+/* Win16DispatchMsg (Ord 68) - MRESULT APIENTRY WinDispatchMsg(HAB hab, PQMSG pqmsg) -> 8 bytes */
+uint32_t CDECL os2_Win16DispatchMsg(CPU286_Context *ctx) {
+    uint32_t hab      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t qmsg_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t qmsg_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    POS2_QMSG16 pq16 = (qmsg_sel || qmsg_off) ? (POS2_QMSG16)mode16to32(qmsg_sel, qmsg_off) : NULL;
+    OS2_QMSG q32;
+
+    if (!pq16) return 0;
+
+    memset(&q32, 0, sizeof(q32));
+    q32.hwnd = pq16->hwnd;
+    q32.msg  = (ULONG)pq16->msg;
+    q32.mp1  = pq16->mp1;
+    q32.mp2  = pq16->mp2;
+    q32.time = pq16->time;
+    q32.ptl  = pq16->ptl;
+
+    return (uint32_t)os2_WinDispatchMsg(hab, &q32);
+}

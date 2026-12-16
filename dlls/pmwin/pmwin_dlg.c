@@ -10,9 +10,11 @@
 #include <string.h>
 
 #include "os2types.h"
+#include "wineos2_286cpu.h"
 #include "wineos2_386cpu.h"
 
 #define OS2_RT_DIALOG  4
+#define OS2_WM_PAINT   0x0023
 #define OS2_WM_COMMAND 0x0020
 #define OS2_WM_INITDLG 0x003B
 #define OS2_WM_CHAR    0x007A
@@ -88,23 +90,33 @@ static const char *map_os2_ctrl_class(const uint8_t *base, const OS2_DLGTITEM *i
 
 
 static ULONG dispatch_to_os2_proc(HWND hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
+    uint16_t wp16_sel = (uint16_t)(uintptr_t)GetPropA(hwnd, "WineOS2Wp16Sel");
+    uint16_t wp16_off = (uint16_t)(uintptr_t)GetPropA(hwnd, "WineOS2Wp16Off");
+    if (wp16_sel || wp16_off) {
+        return pmwin_call_wndproc16(wp16_sel, wp16_off, (ULONG)(uintptr_t)hwnd, msg, mp1, mp2);
+    }
+
     PFN_OS2_WP pfnSub = (PFN_OS2_WP)GetPropA(hwnd, "WineOS2SubProc");
     PFN_OS2_WP pfnDlg = (PFN_OS2_WP)GetPropA(hwnd, "WineOS2DlgProc");
+    if (pfnSub) return pfnSub((ULONG)(uintptr_t)hwnd, msg, mp1, mp2);
+    if (pfnDlg) return pfnDlg((ULONG)(uintptr_t)hwnd, msg, mp1, mp2);
 
-    if (pfnSub) {
-        return pfnSub((ULONG)(uintptr_t)hwnd, msg, mp1, mp2);
-    }
-    if (pfnDlg) {
-        return pfnDlg((ULONG)(uintptr_t)hwnd, msg, mp1, mp2);
-    }
     return (ULONG)DefWindowProcA(hwnd, (UINT)msg, (WPARAM)mp1, (LPARAM)mp2);
 }
 
-static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    PFN_OS2_WP pfnSub = (PFN_OS2_WP)GetPropA(hwnd, "WineOS2SubProc");
-    PFN_OS2_WP pfnDlg = (PFN_OS2_WP)GetPropA(hwnd, "WineOS2DlgProc");
 
-    if (pfnSub || pfnDlg) {
+#define OS2_WM_PAINT 0x0023
+
+static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    PFN_OS2_WP pfnSub   = (PFN_OS2_WP)GetPropA(hwnd, "WineOS2SubProc");
+    PFN_OS2_WP pfnDlg   = (PFN_OS2_WP)GetPropA(hwnd, "WineOS2DlgProc");
+    uint16_t   wp16_sel = (uint16_t)(uintptr_t)GetPropA(hwnd, "WineOS2Wp16Sel");
+    uint16_t   wp16_off = (uint16_t)(uintptr_t)GetPropA(hwnd, "WineOS2Wp16Off");
+
+    if (pfnSub || pfnDlg || wp16_sel || wp16_off) {
+        if (msg == WM_PAINT && (wp16_sel || wp16_off)) {
+            return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_PAINT, 0, 0);
+        }e
         if (msg == WM_COMMAND) {
             ULONG id = LOWORD(wParam);
             UINT code = HIWORD(wParam);
@@ -129,6 +141,7 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
     }
     return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
+
 
 void ensure_pm_frame_class(void) {
     static BOOL registered = FALSE;
@@ -593,3 +606,149 @@ uint32_t CDECL os2_Win32QueryPresParam(CPU386_STATE *cpu) {
     );
 }
 
+/* =========================================================================
+ * 16-BIT NE THUNKS (CPU286_Context - Pascal Calling Convention)
+ * ========================================================================= */
+
+/* Win16CalcFrameRect (Ord 31) -> 10 bytes */
+uint16_t CDECL os2_Win16CalcFrameRect(CPU286_Context *ctx) {
+    uint32_t hwndFrame = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t rc_sel    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t rc_off    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fClient   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    POS2_RECTL prcl    = (rc_sel || rc_off) ? (POS2_RECTL)mode16to32(rc_sel, rc_off) : NULL;
+    return os2_WinCalcFrameRect(hwndFrame, prcl, (BOOL32)fClient) ? 1 : 0;
+}
+
+/* Win16DismissDlg (Ord 95) -> 6 bytes */
+uint16_t CDECL os2_Win16DismissDlg(CPU286_Context *ctx) {
+    uint32_t hwndDlg  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t usResult = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinDismissDlg(hwndDlg, (ULONG)usResult) ? 1 : 0;
+}
+
+/* Win16IsWindowVisible (Ord 48) -> 4 bytes */
+uint16_t CDECL os2_Win16IsWindowVisible(CPU286_Context *ctx) {
+    uint32_t hwnd = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinIsWindowVisible(hwnd) ? 1 : 0;
+}
+
+/* Win16LoadAccelTable (Ord 103) -> 8 bytes */
+uint32_t CDECL os2_Win16LoadAccelTable(CPU286_Context *ctx) {
+    uint32_t hab   = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t hmod  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t idAcc = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return (uint32_t)os2_WinLoadAccelTable(hab, (ULONG)hmod, (ULONG)idAcc);
+}
+
+/* Win16MessageBox (Ord 139) -> 20 bytes */
+uint16_t CDECL os2_Win16MessageBox(CPU286_Context *ctx) {
+    uint32_t hwndParent = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 16);
+    uint32_t hwndOwner  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 12);
+    uint16_t txt_sel    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t txt_off    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t cap_sel    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t cap_off    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t idWindow   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t flStyle    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    const char *pszText = (txt_sel || txt_off) ? (const char *)mode16to32(txt_sel, txt_off) : NULL;
+    const char *pszCap  = (cap_sel || cap_off) ? (const char *)mode16to32(cap_sel, cap_off) : NULL;
+
+    return (uint16_t)os2_WinMessageBox(hwndParent, hwndOwner, pszText, pszCap, (ULONG)idWindow, (ULONG)flStyle);
+}
+
+/* Win16QueryAnchorBlock (Ord 161) -> 4 bytes */
+uint32_t CDECL os2_Win16QueryAnchorBlock(CPU286_Context *ctx) {
+    uint32_t hwnd = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return (uint32_t)os2_WinQueryAnchorBlock(hwnd);
+}
+
+/* Win16QuerySysValue (Ord 81) -> 6 bytes */
+uint32_t CDECL os2_Win16QuerySysValue(CPU286_Context *ctx) {
+    uint32_t hwndDesktop = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    int16_t  iSysValue   = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+    return (uint32_t)os2_WinQuerySysValue(hwndDesktop, (LONG)iSysValue);
+}
+
+/* Win16SetAccelTable (Ord 105) -> 12 bytes */
+uint16_t CDECL os2_Win16SetAccelTable(CPU286_Context *ctx) {
+    uint32_t hab       = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint32_t haccel    = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint32_t hwndFrame = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinSetAccelTable(hab, haccel, hwndFrame) ? 1 : 0;
+}
+
+/* Win16SetFocus (Ord 73) -> 8 bytes */
+uint16_t CDECL os2_Win16SetFocus(CPU286_Context *ctx) {
+    uint32_t hwndDesktop  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint32_t hwndSetFocus = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinSetFocus(hwndDesktop, hwndSetFocus) ? 1 : 0;
+}
+
+/* Win16SendMsg (Ord 64) -> 14 bytes */
+uint32_t CDECL os2_Win16SendMsg(CPU286_Context *ctx) {
+    pmwin_bind_cpu286(ctx);
+    uint32_t hwnd = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t msg  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint32_t mp1  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint32_t mp2  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return (uint32_t)os2_WinSendMsg(hwnd, (ULONG)msg, mp1, mp2);
+}
+
+/* Win16PostMsg (Ord 63) -> 14 bytes */
+uint16_t CDECL os2_Win16PostMsg(CPU286_Context *ctx) {
+    uint32_t hwnd = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t msg  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint32_t mp1  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint32_t mp2  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinPostMsg(hwnd, (ULONG)msg, mp1, mp2) ? 1 : 0;
+}
+
+/* Win16SendDlgItemMsg (Ord 96) -> 16 bytes */
+uint32_t CDECL os2_Win16SendDlgItemMsg(CPU286_Context *ctx) {
+    uint32_t hwndDlg = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 12);
+    uint16_t idItem  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t msg     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint32_t mp1     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint32_t mp2     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return (uint32_t)os2_WinSendDlgItemMsg(hwndDlg, (ULONG)idItem, (ULONG)msg, mp1, mp2);
+}
+
+/* Win16DefDlgProc (Ord 91) -> 14 bytes */
+uint32_t CDECL os2_Win16DefDlgProc(CPU286_Context *ctx) {
+    uint32_t hwndDlg = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t msg     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint32_t mp1     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint32_t mp2     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return (uint32_t)os2_WinDefDlgProc(hwndDlg, (ULONG)msg, mp1, mp2);
+}
+
+/* Win16SetPresParam (Ord 203) -> 14 bytes */
+uint16_t CDECL os2_Win16SetPresParam(CPU286_Context *ctx) {
+    uint32_t hwnd    = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint32_t id      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t cbParam = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t pb_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t pb_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    PVOID pbParam    = (pb_sel || pb_off) ? mode16to32(pb_sel, pb_off) : NULL;
+    return os2_WinSetPresParam(hwnd, id, (ULONG)cbParam, pbParam) ? 1 : 0;
+}
+
+/* Win16QueryPresParam (Ord 204) -> 24 bytes */
+uint32_t CDECL os2_Win16QueryPresParam(CPU286_Context *ctx) {
+    uint32_t hwnd    = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 20);
+    uint32_t id1     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 16);
+    uint32_t id2     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 12);
+    uint16_t id_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t id_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t cbBuf   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t pb_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t pb_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fs      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    PULONG pulId = (id_sel || id_off) ? (PULONG)mode16to32(id_sel, id_off) : NULL;
+    PVOID  pbBuf = (pb_sel || pb_off) ? mode16to32(pb_sel, pb_off)         : NULL;
+
+    return (uint32_t)os2_WinQueryPresParam(hwnd, id1, id2, pulId, (ULONG)cbBuf, pbBuf, (ULONG)fs);
+}
