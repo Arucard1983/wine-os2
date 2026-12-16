@@ -76,7 +76,7 @@ typedef struct {
 #define ZF_MASK 0x0040   /* Zero Flag bit 6 */
 #define SF_MASK 0x0080   /* Sign Flag bit 7 */
 #define CF_MASK 0x0001   /* Carry Flag bit 0 */
-#define DF_MASK 0x0100   /* Direction Flag bit 8 */
+#define DF_MASK 0x0400   /* Direction Flag bit 8 */
 #define OF_MASK 0x0800   /* Overflow Flag bit 11 */
 
 #define LDT_TYPE_SEGMENT  0x01
@@ -171,6 +171,12 @@ static inline int mode32to16(const void* flat_ptr, uint16_t* out_selector, uint1
         }
     }
     return 0;
+}
+
+/* Helper to handle rare 32-bits returns */
+static inline uint16_t cpu286_ret32(CPU286_Context* ctx, uint32_t value) {
+    ctx->dx = (uint16_t)((value >> 16) & 0xFFFF);
+    return (uint16_t)(value & 0xFFFF);
 }
 
 /* Helper to convert 16-bit segmented address with explicit access width */
@@ -4209,8 +4215,14 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
         /* =========================================================================
          * FLAGS MANIPULATION
          * ========================================================================= */
-        case 0xFC: {
+        case 0xFC: { /* CLD (Clear Direction Flag) */
             ctx->flags &= ~DF_MASK;
+            ctx->ip++;
+            break;
+        }
+
+        case 0xFD: { /* STD (Set Direction Flag) */
+            ctx->flags |= DF_MASK;
             ctx->ip++;
             break;
         }
@@ -6589,7 +6601,7 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
 
                                 default:
                                     printf("\n[CRITICAL CPU STOP] Unsupported/Unimplemented Opcode: 0x%02X at CS:IP = %04X:%04X\n",
-                                           opcode, ctx->cs, ctx->ip - 1);
+                                           opcode, ctx->cs, instruction_start_ip);
                                     cpu286_trigger_protected_exception(ctx, 0x06, instruction_start_ip);
                                     return;
                                     break;
