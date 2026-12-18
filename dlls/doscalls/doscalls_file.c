@@ -544,7 +544,6 @@ APIRET CDECL os2_DosOpen(const char* pszFileName, PULONG phFile, PULONG pulActio
                                                                        *pulFlagWord = 0;
                                                                        return NO_ERROR;
                                                                    }
-
                                                                    return 6; /* ERROR_INVALID_HANDLE */
                                                            }
 

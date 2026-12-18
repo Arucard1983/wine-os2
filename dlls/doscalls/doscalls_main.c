@@ -105,7 +105,10 @@ extern APIRET CDECL os2_DosSetExceptionHandler(PVOID pERegRec);
 extern APIRET CDECL os2_DosUnsetExceptionHandler(PVOID pERegRec);
 extern APIRET CDECL os2_DosSetSignalExceptionFocus(BOOL32 flag, PULONG pulTimes);
 
-
+extern APIRET CDECL os2_DosQueryModFromEIP(PULONG phMod, PULONG pObjNum, ULONG BuffLen, PCHAR pBuff, PULONG pOffset, ULONG Address);
+extern APIRET CDECL os2_DosQueryModuleName(ULONG hmod, ULONG cbName, PCHAR pch);
+extern APIRET CDECL os2_DosError(ULONG error);
+extern APIRET CDECL os2_DosUnwindException(PVOID pHandler, PVOID TargetIP, PVOID pERepRec);
 
 /* =========================================================================
  * EXTERNAL LINKS TO 16-BIT EMULATED HANDLERS (NE Subsystem)
@@ -253,6 +256,11 @@ extern uint32_t os2_Dos32FreeModule(CPU386_STATE *cpu);
 
 extern uint32_t os2_Dos32ExitList(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32RaiseException(CPU386_STATE *cpu);
+
+extern uint32_t os2_Dos32Error(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32UnwindException(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryModuleName(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryModFromEIP(CPU386_STATE *cpu);
 
 /* Helper to map standard OS/2 console handles to NT native handles */
 static inline HANDLE map_os2_handle_to_nt(ULONG hFile) {
@@ -533,6 +541,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("DOSCALLS", 311, "DOSCREATETHREAD",            os2_Dos32CreateThread);
         pfnRegister32("DOSCALLS", 312, "DOSGETINFOBLOCKS",           os2_Dos32GetInfoBlocks);
         pfnRegister32("DOSCALLS", 318, "DOSLOADMODULE",              os2_Dos32LoadModule);
+        pfnRegister32("DOSCALLS", 319, "DOSQUERYMODULENAME",         os2_Dos32QueryModuleName);
         pfnRegister32("DOSCALLS", 321, "DOSQUERYPROCADDR",           os2_Dos32QueryProcAddr);
         pfnRegister32("DOSCALLS", 322, "DOSFREEMODULE",              os2_Dos32FreeModule);
         pfnRegister32("DOSCALLS", 323, "DOSQUERYAPPTYPE",            os2_Dos32QueryAppType);
@@ -560,12 +569,13 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("DOSCALLS", 354, "DOSSETEXCEPTIONHANDLER",     os2_Dos32SetExceptionHandler);
         pfnRegister32("DOSCALLS", 355, "DOSUNSETEXCEPTIONHANDLER",   os2_Dos32UnsetExceptionHandler);
         pfnRegister32("DOSCALLS", 356, "DOSRAISEEXCEPTION",          os2_Dos32RaiseException);
+        pfnRegister32("DOSCALLS", 357, "DOSUNWINDEXCEPTION",         os2_Dos32UnwindException);
         pfnRegister32("DOSCALLS", 378, "DOSSETSIGNALEXCEPTIONFOCUS", os2_Dos32SetSignalExceptionFocus);
+        pfnRegister32("DOSCALLS", 382, "DOSERROR",                   os2_Dos32Error);
         pfnRegister32("DOSCALLS", 395, "DOSQUERYCTRYINFO",           os2_Dos32QueryCtryInfo);
+        pfnRegister32("DOSCALLS", 418, "DOSQUERYMODFROMEIP",         os2_Dos32QueryModFromEIP);
         pfnRegister32("DOSCALLS", 425, "DOSFLATTOSEL",               os2_Dos32FlatToSel);
         pfnRegister32("DOSCALLS", 426, "DOSSELTOFLAT",               os2_Dos32SelToFlat);
-
-
 
         printf("[Doscalls] Autonomous 16/32-bit Core Engine registration completed via NTDLL pipeline.\n");
         fflush(stdout);

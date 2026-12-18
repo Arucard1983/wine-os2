@@ -70,7 +70,7 @@ static DWORD read_wineos2_reg_dword(const char* subkey, const char* value_name, 
     DWORD type = 0, val = def_val, size = sizeof(DWORD);
     char str_buf[64];
 
-    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ | KEY_WOW64_64KEY, &hKey) == ERROR_SUCCESS)
     {
         if (RegQueryValueExA(hKey, value_name, NULL, &type, (LPBYTE)&val, &size) == ERROR_SUCCESS && type == REG_DWORD) {
             RegCloseKey(hKey);
@@ -264,6 +264,9 @@ APIRET CDECL os2_DosQuerySysInfo(ULONG iStart, ULONG iLast, PVOID pData, ULONG c
                 break;
         }
     }
+    printf("[SENTINEL SYSINFO] iStart=%lu iLast=%lu -> [0]=0x%lX\n",
+           iStart, iLast, pulData[0]);
+    fflush(stdout);
     return NO_ERROR;
 }
 
@@ -431,6 +434,18 @@ APIRET CDECL os2_DosExitList(ULONG ordercode, PVOID pfn) {
 
 /* DosRaiseException (#356) */
 APIRET CDECL os2_DosRaiseException(PVOID pExceptRepRec) {
+    return NO_ERROR;
+}
+
+/* DosError (#382) - APIRET APIENTRY DosError(ULONG error) */
+APIRET CDECL os2_DosError(ULONG error) {
+    (void)error;
+    return NO_ERROR;
+}
+
+/* DosUnwindException (#357) */
+APIRET CDECL os2_DosUnwindException(PVOID pHandler, PVOID TargetIP, PVOID pERepRec) {
+    (void)pHandler; (void)TargetIP; (void)pERepRec;
     return NO_ERROR;
 }
 
@@ -727,6 +742,11 @@ uint16_t os2_Dos16GetDateTime(CPU286_Context* ctx) {
         return (uint16_t)os2_DosGetDateTime(host_dt);
 }
 
+uint32_t os2_Dos32Error(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosError(args[0]);
+}
+
 /* =========================================================================
  * 32-BIT EMULATED CORES (LX Subsystem Environment Marshalling)
  * ========================================================================= */
@@ -839,4 +859,13 @@ uint32_t os2_Dos32ExitList(CPU386_STATE *cpu) {
 uint32_t os2_Dos32RaiseException(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return os2_DosRaiseException((PVOID)(uintptr_t)args[0]);
+}
+
+uint32_t os2_Dos32UnwindException(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosUnwindException(
+        (PVOID)(uintptr_t)args[0],
+        (PVOID)(uintptr_t)args[1],
+        (PVOID)(uintptr_t)args[2]
+    );
 }

@@ -53,6 +53,7 @@
 311 cdecl DosCreateThread(ptr ptr long long long) os2_DosCreateThread
 312 cdecl DosGetInfoBlocks(ptr ptr) os2_DosGetInfoBlocks
 318 cdecl DosLoadModule(ptr long ptr ptr) os2_DosLoadModule
+319 cdecl DosQueryModuleName(long long ptr) os2_DosQueryModuleName
 321 cdecl DosQueryProcAddr(long long ptr ptr) os2_DosQueryProcAddr
 322 cdecl DosFreeModule(long) os2_DosFreeModule
 323 cdecl DosQueryAppType(ptr ptr) os2_DosQueryAppType
@@ -80,8 +81,11 @@
 354 cdecl DosSetExceptionHandler(ptr) os2_DosSetExceptionHandler
 355 cdecl DosUnsetExceptionHandler(ptr) os2_DosUnsetExceptionHandler
 356 cdecl DosRaiseException(ptr) os2_DosRaiseException
+357 cdecl DosUnwindException(ptr ptr ptr) os2_DosUnwindException
 378 cdecl DosSetSignalExceptionFocus(long ptr) os2_DosSetSignalExceptionFocus
+382 cdecl DosError(long) os2_DosError
 395 cdecl DosQueryCtryInfo(long ptr ptr ptr) os2_DosQueryCtryInfo
+418 cdecl DosQueryModFromEIP(ptr ptr long ptr ptr long) os2_DosQueryModFromEIP
 425 cdecl DosFlatToSel(long) os2_DosFlatToSel
 426 cdecl DosSelToFlat(long) os2_DosSelToFlat
 
@@ -189,6 +193,7 @@
 20311 cdecl Dos32CreateThread(ptr) os2_Dos32CreateThread
 20312 cdecl Dos32GetInfoBlocks(ptr) os2_Dos32GetInfoBlocks
 20318 cdecl Dos32LoadModule(ptr) os2_Dos32LoadModule
+20319 cdecl Dos32QueryModuleName(ptr) os2_Dos32QueryModuleName
 20321 cdecl Dos32QueryProcAddr(ptr) os2_Dos32QueryProcAddr
 20322 cdecl Dos32FreeModule(ptr) os2_Dos32FreeModule
 20323 cdecl Dos32QueryAppType(ptr) os2_Dos32QueryAppType
@@ -216,7 +221,10 @@
 20354 cdecl Dos32SetExceptionHandler(ptr) os2_Dos32SetExceptionHandler
 20355 cdecl Dos32UnsetExceptionHandler(ptr) os2_Dos32UnsetExceptionHandler
 20356 cdecl Dos32RaiseException(ptr) os2_Dos32RaiseException
+20357 cdecl Dos32UnwindException(ptr) os2_Dos32UnwindException
 20378 cdecl Dos32SetSignalExceptionFocus(ptr) os2_Dos32SetSignalExceptionFocus
+20382 cdecl Dos32Error(ptr) os2_Dos32Error
 20395 cdecl Dos32QueryCtryInfo(ptr) os2_Dos32QueryCtryInfo
+20418 cdecl Dos32QueryModFromEIP(ptr) os2_Dos32QueryModFromEIP
 20425 cdecl Dos32FlatToSel(ptr) os2_Dos32FlatToSel
 20426 cdecl Dos32SelToFlat(ptr) os2_Dos32SelToFlat

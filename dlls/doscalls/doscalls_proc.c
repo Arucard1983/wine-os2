@@ -14,6 +14,8 @@
 #include "wineos2_286cpu.h"
 #include "wineos2_386cpu.h"
 
+typedef uint32_t (CDECL *PFN_wineos2_query_module_name)(uint32_t hmod, uint32_t cbName, char *pch);
+
 /* =========================================================================
  * 32-BIT NATIVE CORES (Subsystem Process APIs - KERNEL32 acceptable wrapper)
  * ========================================================================= */
@@ -154,6 +156,34 @@ APIRET CDECL os2_DosFreeModule(ULONG hmod) {
         return NO_ERROR;
 }
 
+/* DosQueryModuleName (#319) */
+APIRET CDECL os2_DosQueryModuleName(ULONG hmod, ULONG cbName, PCHAR pch) {
+    if (!pch || cbName == 0) return 87; /* ERROR_INVALID_PARAMETER */
+
+        HMODULE hCore = GetModuleHandleA(NULL);
+    PFN_wineos2_query_module_name pfnQueryName = hCore
+    ? (PFN_wineos2_query_module_name)GetProcAddress(hCore, "wineos2_query_module_name")
+    : NULL;
+
+    if (pfnQueryName) {
+        return (APIRET)pfnQueryName((uint32_t)hmod, (uint32_t)cbName, pch);
+    }
+
+    lstrcpynA(pch, "C:\\OS2APP.EXE", cbName);
+    return NO_ERROR;
+}
+
+/* DosQueryModFromEIP (#418) */
+APIRET CDECL os2_DosQueryModFromEIP(PULONG phMod, PULONG pObjNum, ULONG BuffLen,
+                                    PCHAR pBuff, PULONG pOffset, ULONG Address) {
+    if (phMod)   *phMod   = 0;
+    if (pObjNum) *pObjNum = 0;
+    if (pOffset) *pOffset = Address;
+    if (pBuff && BuffLen > 0) {
+        lstrcpynA(pBuff, "APP", BuffLen);
+    }
+    return NO_ERROR;
+}
 
 /* ========================================================================
  * 16-BIT EMULATED CORES (NE Subsystem Process Marshalling)
@@ -249,4 +279,21 @@ uint32_t os2_Dos32QueryProcAddr(CPU386_STATE *cpu) {
 uint32_t os2_Dos32FreeModule(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return os2_DosFreeModule(args[0]);    /* hmod */
+}
+
+uint32_t os2_Dos32QueryModuleName(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosQueryModuleName(args[0], args[1], (PCHAR)(uintptr_t)args[2]);
+}
+
+uint32_t os2_Dos32QueryModFromEIP(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosQueryModFromEIP(
+        (PULONG)(uintptr_t)args[0],
+                                  (PULONG)(uintptr_t)args[1],
+                                  args[2],
+                                  (PCHAR)(uintptr_t)args[3],
+                                  (PULONG)(uintptr_t)args[4],
+                                  args[5]
+    );
 }

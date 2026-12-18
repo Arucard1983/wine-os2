@@ -31,6 +31,7 @@ extern OS2_LDT_ENTRY* virtual_ldt;
 #define OS2_PAG_COMMIT    0x00000010  /* Commit physical storage */
 #define OS2_PAG_DECOMMIT  0x00000020  /* Decommit physical storage */
 #define OS2_OBJ_TILE      0x00000040  /* 16-bit compatible mapping (LDT) */
+#define OS2_OBJ_ANY       0x00000400  /* Allow allocation above 512 MB boundary */
 
 static ULONG os2_flags_to_nt_protect(ULONG ulFlags) {
     ULONG protect;
@@ -55,7 +56,7 @@ static ULONG os2_flags_to_nt_protect(ULONG ulFlags) {
 /* DosAllocMem (#299) */
 APIRET CDECL os2_DosAllocMem(PVOID *ppBaseAddress, ULONG cbSize, ULONG ulFlags) {
     SIZE_T region_size = (cbSize + 0xFFFU) & ~0xFFFU;
-    NTSTATUS status;
+    NTSTATUS status = STATUS_UNSUCCESSFUL;
     PVOID allocation_address = NULL;
 
     if (!ppBaseAddress || cbSize == 0) {
@@ -64,17 +65,30 @@ APIRET CDECL os2_DosAllocMem(PVOID *ppBaseAddress, ULONG cbSize, ULONG ulFlags) 
 
     ULONG protect = os2_flags_to_nt_protect(ulFlags);
 
-    if (*ppBaseAddress != NULL) {
-        allocation_address = *ppBaseAddress;
+    /* If do not have OBJ_ANY (0x400), try first a lower value (0x10000000 = 256 MB)
+     * with ZeroBits = 0 (Never use ZeroBits != 0 on Wine!) */
+    if (!(ulFlags & OS2_OBJ_ANY)) {
+        allocation_address = (PVOID)(uintptr_t)0x10000000U;
+        region_size = (cbSize + 0xFFFU) & ~0xFFFU;
+        status = NtAllocateVirtualMemory(NtCurrentProcess(),
+                                         &allocation_address,
+                                         0,
+                                         &region_size,
+                                         MEM_COMMIT | MEM_RESERVE,
+                                         protect);
     }
 
-    /* Always commit on host so CRTs scanning ahead without DosSetMem do not trigger #PF */
-    status = NtAllocateVirtualMemory(NtCurrentProcess(),
-                                     &allocation_address,
-                                     0,
-                                     &region_size,
-                                     MEM_COMMIT | MEM_RESERVE,
-                                     protect);
+    /* Standard Fallback: leave the kernel to choose pages by itself (ZeroBits = 0) */
+    if (status != STATUS_SUCCESS) {
+        allocation_address = NULL;
+        region_size = (cbSize + 0xFFFU) & ~0xFFFU;
+        status = NtAllocateVirtualMemory(NtCurrentProcess(),
+                                         &allocation_address,
+                                         0,
+                                         &region_size,
+                                         MEM_COMMIT | MEM_RESERVE,
+                                         protect);
+    }
 
     if (status != STATUS_SUCCESS) {
         if (status == STATUS_NO_MEMORY || status == STATUS_INSUFFICIENT_RESOURCES) {
@@ -83,13 +97,14 @@ APIRET CDECL os2_DosAllocMem(PVOID *ppBaseAddress, ULONG cbSize, ULONG ulFlags) 
         return 87; /* ERROR_INVALID_PARAMETER */
     }
 
-    if (!(protect & PAGE_GUARD) && protect != PAGE_NOACCESS) {
-        memset(allocation_address, 0, region_size);
-    }
-
+    /* Note: NtAllocateVirtualMemory alrerady delivers zero pages; do not make manual memset */
     *ppBaseAddress = allocation_address;
     return 0; /* NO_ERROR */
 }
+
+
+
+
 
 /* DosSetMem (#305) - Allows CRTs (Watcom/EMX/VAC++) to commit/change page protection */
 APIRET CDECL os2_DosSetMem(PVOID pBaseAddress, ULONG cbSize, ULONG ulFlags) {

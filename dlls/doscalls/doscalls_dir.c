@@ -19,7 +19,7 @@
  * 32-BIT NATIVE CORES (LX Subsystem Disk & Directory Operations)
  * ========================================================================= */
 
-/* DosQueryCurrentDisk (#263) */
+/* DosQueryCurrentDisk (#275) */
 APIRET CDECL os2_DosQueryCurrentDisk(PULONG pdisknum, PULONG plogical) {
     char cur_dir[MAX_PATH] = { 0 };
 
@@ -29,14 +29,23 @@ APIRET CDECL os2_DosQueryCurrentDisk(PULONG pdisknum, PULONG plogical) {
 
     DWORD len = GetCurrentDirectoryA(sizeof(cur_dir), cur_dir);
     if (len >= 2 && cur_dir[1] == ':') {
-        *pdisknum = (ULONG)(toupper((unsigned char)cur_dir[0]) - 'A') + 1;
+        char drv = (char)toupper((unsigned char)cur_dir[0]);
+        *pdisknum = (ULONG)(drv - 'A') + 1;
     } else {
         *pdisknum = 3; /* Default fallback: Drive C: */
     }
 
-    *plogical = GetLogicalDrives();
+    ULONG drives = GetLogicalDrives();
+    /* Garante que a drive atual e C: (bit 2) aparecem sempre na máscara lógica */
+    drives |= (1U << 2);
+    if (*pdisknum >= 1 && *pdisknum <= 26) {
+        drives |= (1U << (*pdisknum - 1));
+    }
+    *plogical = drives;
+
     return NO_ERROR;
 }
+
 
 /* DosSetDefaultDisk (#271) */
 APIRET CDECL os2_DosSetDefaultDisk(ULONG disknum) {
@@ -92,6 +101,11 @@ APIRET CDECL os2_DosQueryCurrentDir(ULONG disknum, PBYTE pBuf, PULONG pcbBuf) {
         return 15; /* ERROR_INVALID_DRIVE */
     }
 
+    /* Normaliza barras '/' para '\' */
+    for (size_t i = 0; full_dir[i]; i++) {
+        if (full_dir[i] == '/') full_dir[i] = '\\';
+    }
+
     /* OS/2 specification: DosQueryCurrentDir returns the path WITHOUT drive letter
      * and WITHOUT leading backslash (e.g., "OS2\DLL" instead of "C:\OS2\DLL"). */
     const char* rel_path = full_dir;
@@ -110,6 +124,7 @@ APIRET CDECL os2_DosQueryCurrentDir(ULONG disknum, PBYTE pBuf, PULONG pcbBuf) {
     *pcbBuf = required_len;
     return NO_ERROR;
 }
+
 
 /* DosCreateDir (#270 in 16-bit is #56, 32-bit is #270? No, 32-bit DosCreateDir is #270 in some docs, actually #270 is DosSetCurrentDir and #271 is DosSetDefaultDisk; DosCreateDir is #270? Wait: Official OS/2 32-bit Ordinals:
  * #263 DosQueryCurrentDisk
