@@ -1,1 +1,26 @@
-a
+MODULE    = wpi.exe
+APPMODE   = -mconsole
+
+IMPORTS   = advapi32 kernel32 ntdll
+
+EXTRADLLFLAGS = -mconsole
+
+C_SRCS = \
+	blocksortc.c\
+	bzlib.c \
+	crctable.c \
+	compress.c \
+	decompress.c \
+	huffman.c \
+	randtable.c \
+	wpi_main.c
+
+SOURCES = \
+	blocksort.c \
+	bzlib.c \
+	compress.c \
+	crctable.c \
+	decompress.c \
+	huffman.c \
+	randtable.c \
+	wpi_main.c
