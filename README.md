@@ -79,6 +79,7 @@ git add include/os2types.h
 git add include/wineos2_386cpu.h 
 git add include/wineos2_286cpu.h
 git add dlls/doscalls
+git add programs/wpi
 git add programs/posix
 git add programs/rexx
 git add programs/rxqueue
@@ -86,7 +87,7 @@ git add programs/rxstack
 git add programs/pmshell
 git add programs/wineos2
 ```
-Also replace doscalls to kbdcalls, viocalls, moucalls, quecalls, msg, sesmgr, nls, wineos2.cpl on git commads
+Also replace doscalls to kbdcalls, viocalls, moucalls, quecalls, msg, sesmgr, nls, os2sm, wineos2.cpl on git commads
 
 then compile with the following
 
@@ -222,6 +223,15 @@ Also REXX scripts are supported, but without OS/2 integration yet.
  WINEPREFIX=~/.wine-os2 /opt/wine-os2/bin/wine rexx script.cmd
 ```
 
+## INSTALL OS/2 PROGRAMS
+
+Currently Wine-OS/2 provide a native Win32 executable to install by direct extraction and registration on Wine's Registry individual wip files.
+Also known as WarpIn Packages. However it is still a long way before act as a real WarpIn Package Manager to run REXX scripts, install dependencies, etc.
+For now, just download individual WPI files, and then inside Wine's CMD shell, just type:
+
+```
+wpi -i package.wpi
+```
 
 ## GETTING MORE INFORMATION
 
