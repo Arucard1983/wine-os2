@@ -160,8 +160,8 @@ static inline POS2_TIB os2_tib_create(TID tid, uint32_t stack_top, uint32_t stac
     memset(tib, 0, region_size);
 
     tib->tib_pexchain    = 0xFFFFFFFFU; /* End of SEH chain */
-    tib->tib_pstack      = stack_top;
-    tib->tib_pstacklimit = stack_limit;
+    tib->tib_pstack      = stack_limit;
+    tib->tib_pstacklimit = stack_top;
     tib->tib_version     = 20;
     tib->tib_ordinal     = tid;
     tib->tib_self        = (ULONG)(uintptr_t)tib;
@@ -366,7 +366,6 @@ static inline void cpu386_update_logic_flags32(CPU386_STATE *cpu, uint32_t res) 
  * ============================================================================ */
 static inline void cpu386_init_thread_context(CPU386_STATE *cpu, OS2_THREAD_START_CTX *ctx) {
     memset(cpu, 0, sizeof(CPU386_STATE));
-
     cpu->eip    = ctx->entry_eip;
     cpu->esp    = ctx->stack_top & ~0x3U; /* 4-byte stack alignment */
     cpu->ebp    = 0;
@@ -378,12 +377,17 @@ static inline void cpu386_init_thread_context(CPU386_STATE *cpu, OS2_THREAD_STAR
     cpu->ss = 0x0053;
     cpu->fs = 0x150B;
     cpu->gs = 0x0000;
-    uint32_t stack_limit = (ctx->stack_top > ctx->stack_size) ? (ctx->stack_top - ctx->stack_size) : 0;
+    uint32_t effective_stack_sz = (ctx->stack_size < 0x20000) ? 0x20000 : ctx->stack_size;
+    uint32_t stack_limit = (ctx->stack_top > effective_stack_sz) ? (ctx->stack_top - effective_stack_sz) : 0x1000;
     cpu->tib = os2_tib_create(ctx->tid, cpu->esp, stack_limit);
     cpu->pib = ctx->pib;
     cpu->fs_base = (uint32_t)(uintptr_t)cpu->tib;
     cpu->user_data = ctx->user_data;
     cpu->running   = true;
+    /*Debugging*/
+    printf("[CPU386] TIB=%p | ESP=0x%08X | tib_pstack(FS:04)=0x%08X | tib_pstacklimit(FS:08)=0x%08X | stack_sz=0x%X\n",
+           cpu->tib, cpu->esp, cpu->tib->tib_pstack, cpu->tib->tib_pstacklimit, ctx->stack_size);
+    /* End debugging*/
     if (ctx->is_main_thread && ctx->pib) {
         /* OS/2 32-bit _System Main Entry Stack Layout:
          * [ESP+0]  = Return Address (sentinel)
@@ -598,7 +602,65 @@ static inline int cpu386_step(CPU386_STATE *cpu) {
                             cpu->eip += 1 + m.bytes_used;
                             break;
                         }
-
+                        case 0x01: { /* ADD r/m32, r32 */
+                            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+                            uint32_t dst = cpu386_read_rm(cpu, &m);
+                            uint32_t src = cpu386_read_reg(cpu, m.reg);
+                            cpu386_update_add_flags32(cpu, dst, src);
+                            cpu386_write_rm(cpu, &m, dst + src);
+                            cpu->eip += 1 + m.bytes_used;
+                            break;
+                        }
+                        case 0x03: { /* ADD r32, r/m32 */
+                            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+                            uint32_t dst = cpu386_read_reg(cpu, m.reg);
+                            uint32_t src = cpu386_read_rm(cpu, &m);
+                            cpu386_update_add_flags32(cpu, dst, src);
+                            cpu386_write_reg(cpu, m.reg, dst + src);
+                            cpu->eip += 1 + m.bytes_used;
+                            break;
+                        }
+                        case 0x29: { /* SUB r/m32, r32 */
+                            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+                            uint32_t dst = cpu386_read_rm(cpu, &m);
+                            uint32_t src = cpu386_read_reg(cpu, m.reg);
+                            cpu386_update_sub_flags32(cpu, dst, src);
+                            cpu386_write_rm(cpu, &m, dst - src);
+                            cpu->eip += 1 + m.bytes_used;
+                            break;
+                        }
+                        case 0x2B: { /* SUB r32, r/m32 (ex: SUB EAX, FS:[0x04] no Watcom __STK!) */
+                            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+                            uint32_t dst = cpu386_read_reg(cpu, m.reg);
+                            uint32_t src = cpu386_read_rm(cpu, &m);
+                            cpu386_update_sub_flags32(cpu, dst, src);
+                            cpu386_write_reg(cpu, m.reg, dst - src);
+                            cpu->eip += 1 + m.bytes_used;
+                            break;
+                        }
+                        case 0x31: { /* XOR r/m32, r32 */
+                            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+                            uint32_t res = cpu386_read_rm(cpu, &m) ^ cpu386_read_reg(cpu, m.reg);
+                            cpu386_update_logic_flags32(cpu, res);
+                            cpu386_write_rm(cpu, &m, res);
+                            cpu->eip += 1 + m.bytes_used;
+                            break;
+                        }
+                        case 0x33: { /* XOR r32, r/m32 */
+                            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+                            uint32_t res = cpu386_read_reg(cpu, m.reg) ^ cpu386_read_rm(cpu, &m);
+                            cpu386_update_logic_flags32(cpu, res);
+                            cpu386_write_reg(cpu, m.reg, res);
+                            cpu->eip += 1 + m.bytes_used;
+                            break;
+                        }
+                        case 0x85: { /* TEST r/m32, r32 */
+                            MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
+                            uint32_t res = cpu386_read_rm(cpu, &m) & cpu386_read_reg(cpu, m.reg);
+                            cpu386_update_logic_flags32(cpu, res);
+                            cpu->eip += 1 + m.bytes_used;
+                            break;
+                        }
         case 0x89: { /* MOV r/m32, reg32 */
             MODRM_DECODED m = cpu386_decode_modrm32(cpu, code + 1);
             cpu386_write_rm(cpu, &m, cpu386_read_reg(cpu, m.reg));
@@ -856,6 +918,10 @@ static inline int cpu386_step(CPU386_STATE *cpu) {
                         cpu386_sync_to_win_context(cpu, ctx);
                         return EXCEPTION_CONTINUE_EXECUTION;
                     }
+                    /* Debugging*/
+                    fprintf(stderr, "[CPU386 FS: UNHANDLED] EIP=0x%08X Bytes: %02X %02X %02X %02X\n",
+                            fault_eip, code[0], code[1], code[2], code[3]);
+                    /* End debugging*/
                 }
             }
             /* CASE 4: Privileged Instructions (IN, OUT, CLI, STI, etc.) */
@@ -915,8 +981,8 @@ static inline int cpu386_step(CPU386_STATE *cpu) {
             NT_TIB *win_tib = (NT_TIB *)NtCurrentTeb();
             if (win_tib && cpu.tib) {
                 win_tib->ExceptionList = (struct _EXCEPTION_REGISTRATION_RECORD *)(uintptr_t)0xFFFFFFFFU;
-                win_tib->StackBase     = (PVOID)(uintptr_t)((cpu.tib->tib_pstack + 0xFFFU) & ~0xFFFU);
-                win_tib->StackLimit    = (PVOID)(uintptr_t)(cpu.tib->tib_pstacklimit & ~0xFFFU);
+                win_tib->StackBase     = (PVOID)(uintptr_t)((cpu.tib->tib_pstacklimit + 0xFFFU) & ~0xFFFU); /* Topo */
+                win_tib->StackLimit    = (PVOID)(uintptr_t)(cpu.tib->tib_pstack & ~0xFFFU);              /* Fundo */
             }
 
             tls_current_cpu386 = &cpu;
