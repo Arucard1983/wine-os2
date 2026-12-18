@@ -165,27 +165,26 @@ static int lx_decompress_iterated(const uint8_t* src, size_t src_size, uint8_t* 
     return 1;
 }
 
-/* Unpack Type 5: EXEPACK v2 / RLE-LZ (0x0005) */
+/* Unpack Type 5: EXEPACK v2 / IBM & Watcom LX LZ77 (0x0005) */
 static int lx_decompress_exepack2(const uint8_t* src, size_t src_size, uint8_t* dst, size_t dst_size) {
     size_t s = 0;
     size_t d = 0;
 
     memset(dst, 0, dst_size);
 
-    while (s + 2 <= src_size && d < dst_size) {
-        uint16_t cmd = (uint16_t)(src[s] | (src[s + 1] << 8));
-        s += 2;
+    while (s < src_size && d < dst_size) {
+        uint8_t ctrl = src[s++];
+        if (ctrl == 0x00) break; /* End of compressed stream */
 
-        if (cmd == 0x0000) break; /* End of compressed stream */
-
-            uint8_t op = cmd & 0x03;
+            uint8_t op = ctrl & 0x03;
 
         if (op == 0x00) {
-            /* Literal copy  of 'len' bytes */
-            uint16_t len = (cmd >> 2) & 0x3F;
+            /* 1-byte header + 'len' literal bytes (1..63) */
+            uint16_t len = (ctrl >> 2) & 0x3F;
             if (len == 0) break;
             if (s + len > src_size || d + len > dst_size) {
-                fprintf(stderr, "[LX Decompress] Error: EXEPACK2 Literal Overflow.\n");
+                fprintf(stderr, "[LX Decompress] Error: EXEPACK2 Literal Overflow (len=%u, s=%zu/%zu, d=%zu/%zu).\n",
+                        len, s, src_size, d, dst_size);
                 return 0;
             }
             memcpy(dst + d, src + s, len);
@@ -193,44 +192,84 @@ static int lx_decompress_exepack2(const uint8_t* src, size_t src_size, uint8_t* 
             d += len;
         }
         else if (op == 0x01) {
-            /* Short Back-reference (3..10 bytes, distance until 2047) */
-            uint16_t len  = ((cmd >> 2) & 0x07) + 3;
-            uint16_t dist = (cmd >> 5) & 0x07FF;
-            if (dist == 0 || dist > d || d + len > dst_size) {
-                fprintf(stderr, "[LX Decompress] Error: Invalid short Back-refrence (dist=%u, d=%zu).\n", dist, d);
+            /* 2-byte command: 2-bit lit_len (0..3) + 3-bit match_len (3..10) + 9-bit dist (1..511) */
+            if (s + 1 > src_size) {
+                fprintf(stderr, "[LX Decompress] Error: EXEPACK2 Short Command truncated.\n");
                 return 0;
             }
-            /* mandatory byte-to-byte copy (suport overlay style RLE) */
-            for (uint16_t i = 0; i < len; i++) {
+            uint16_t word      = (uint16_t)ctrl | ((uint16_t)src[s++] << 8);
+            uint16_t lit_len   = (word >> 2) & 0x03;
+            uint16_t match_len = ((word >> 4) & 0x07) + 3;
+            uint16_t dist      = (word >> 7) & 0x01FF;
+
+            if (s + lit_len > src_size || d + lit_len > dst_size) {
+                fprintf(stderr, "[LX Decompress] Error: EXEPACK2 Short Literal Overflow.\n");
+                return 0;
+            }
+            if (lit_len > 0) {
+                memcpy(dst + d, src + s, lit_len);
+                s += lit_len;
+                d += lit_len;
+            }
+            if (dist == 0 || dist > d || d + match_len > dst_size) {
+                fprintf(stderr, "[LX Decompress] Error: Invalid short Back-reference (dist=%u, len=%u, d=%zu).\n",
+                        dist, match_len, d);
+                fprintf(stderr, "[LX Decompress] Error: op=1 dist=%u len=%u d=%zu | dst[100..%zu]: ", dist, match_len, d, d);
+                for (size_t k = (d > 64 ? d - 64 : 0); k < d; k++) fprintf(stderr, "%02X ", dst[k]);
+                fprintf(stderr, "\n");
+                return 0;
+            }
+            for (uint16_t i = 0; i < match_len; i++) {
                 dst[d] = dst[d - dist];
                 d++;
             }
         }
         else if (op == 0x02) {
-            /* RLE: Repeat 1 byte 'len' times */
-            uint16_t len = ((cmd >> 2) & 0x3F) + 3;
-            if (s + 1 > src_size || d + len > dst_size) {
-                fprintf(stderr, "[LX Decompress] Error: EXEPACK2 RLE Overflow.\n");
+            /* 2-byte command: Medium Back-reference (3-bit match_len: 3..10, 11-bit dist: 1..2047) */
+            if (s + 1 > src_size) {
+                fprintf(stderr, "[LX Decompress] Error: EXEPACK2 Medium Command truncated.\n");
                 return 0;
             }
-            uint8_t val = src[s++];
-            memset(dst + d, val, len);
-            d += len;
+            uint16_t word      = (uint16_t)ctrl | ((uint16_t)src[s++] << 8);
+            uint16_t match_len = ((word >> 2) & 0x07) + 3;
+            uint16_t dist      = (word >> 5) & 0x07FF;
+
+            if (dist == 0 || dist > d || d + match_len > dst_size) {
+                fprintf(stderr, "[LX Decompress] Error: Invalid medium Back-reference (dist=%u, len=%u, d=%zu).\n",
+                        dist, match_len, d);
+                return 0;
+            }
+            for (uint16_t i = 0; i < match_len; i++) {
+                dst[d] = dst[d - dist];
+                d++;
+            }
         }
         else if (op == 0x03) {
-            /* Long Back-reference (3 bytes of comand: len 4..67, 16-bit distance) */
+            /* 2-byte command: 2-bit lit_len (0..3) + 7-bit dist (1..127) + 5-bit match_len (3..34) */
             if (s + 1 > src_size) {
                 fprintf(stderr, "[LX Decompress] Error: EXEPACK2 Long Command truncated.\n");
                 return 0;
             }
-            uint32_t full = (uint32_t)cmd | ((uint32_t)src[s++] << 16);
-            uint16_t len  = ((full >> 2) & 0x3F) + 4;
-            uint16_t dist = (full >> 8) & 0xFFFF;
-            if (dist == 0 || dist > d || d + len > dst_size) {
-                fprintf(stderr, "[LX Decompress] Error: Invalid long Back-reference (dist=%u, d=%zu).\n", dist, d);
+            uint16_t word      = (uint16_t)ctrl | ((uint16_t)src[s++] << 8);
+            uint16_t lit_len   = (word >> 2) & 0x03;
+            uint16_t dist      = (word >> 4) & 0x007F;
+            uint16_t match_len = ((word >> 11) & 0x001F) + 3;
+
+            if (s + lit_len > src_size || d + lit_len > dst_size) {
+                fprintf(stderr, "[LX Decompress] Error: EXEPACK2 Long Literal Overflow.\n");
                 return 0;
             }
-            for (uint16_t i = 0; i < len; i++) {
+            if (lit_len > 0) {
+                memcpy(dst + d, src + s, lit_len);
+                s += lit_len;
+                d += lit_len;
+            }
+            if (dist == 0 || dist > d || d + match_len > dst_size) {
+                fprintf(stderr, "[LX Decompress] Error: Invalid long Back-reference (dist=%u, len=%u, d=%zu).\n",
+                        dist, match_len, d);
+                return 0;
+            }
+            for (uint16_t i = 0; i < match_len; i++) {
                 dst[d] = dst[d - dist];
                 d++;
             }
@@ -238,6 +277,11 @@ static int lx_decompress_exepack2(const uint8_t* src, size_t src_size, uint8_t* 
     }
     return 1;
 }
+
+
+
+
+
 
 /* Unified dispatcher called by lx_process_object_pages */
 int lx_decompress_page(uint16_t page_type, const uint8_t* src, size_t src_size, uint8_t* dst, size_t dst_size) {

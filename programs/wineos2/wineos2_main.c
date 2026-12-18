@@ -744,6 +744,34 @@ __declspec(dllexport) const void* CDECL wineos2_find_lx_resource(
 /*  clear wine cache  */
 extern void wineos2_free_module_cache(void);
 
+/*  handle Wine path program name */
+static char g_target_exe_fullpath[MAX_PATH] = {0};
+
+__declspec(dllexport) uint32_t CDECL wineos2_query_module_name(uint32_t hmod, uint32_t cbName, char *pch) {
+    if (!pch || cbName == 0) return 87; /* ERROR_INVALID_PARAMETER */
+
+        /* 1. If it is a native OS/2 DLL loaded (hmod >= 0x80000000), return their full_path */
+        OS2_NATIVE_MODULE *nat = wineos2_native_find_by_hmod(hmod);
+    if (nat && nat->full_path[0]) {
+        lstrcpynA(pch, nat->full_path, (int)cbName);
+        return 0; /* NO_ERROR */
+    }
+
+    /* 2. If main executable (pib_ulhmte = 0x10000 ou hmod == 0), return full path */
+    if ((hmod == 0 || hmod == 0x00010000U) && g_target_exe_fullpath[0]) {
+        lstrcpynA(pch, g_target_exe_fullpath, (int)cbName);
+        return 0;
+    }
+
+    /* 3. Fallback: Win32/Wine module */
+    if (GetModuleFileNameA((HMODULE)(uintptr_t)hmod, pch, cbName) > 0) {
+        return 0;
+    }
+
+    return 6; /* ERROR_INVALID_HANDLE */
+}
+
+
 /* Main */
 int main(int argc, char *argv[]) {
     IMAGE_DOS_HEADER dos_header;
@@ -755,6 +783,8 @@ int main(int argc, char *argv[]) {
         printf("Usage: wineos2.exe <target_os2_file.exe>\n");
         return 1;
     }
+
+    GetFullPathNameA(argv[1], sizeof(g_target_exe_fullpath), g_target_exe_fullpath, NULL);
 
     file = fopen(argv[1], "rb");
     if (!file) {
