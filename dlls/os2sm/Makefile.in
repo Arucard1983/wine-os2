@@ -1,1 +1,12 @@
-a
+MODULE    = os2sm.dll
+IMPORTLIB = os2sm
+
+IMPORTS   = ntdll user32
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	os2sm_main.c
+
+SOURCES = \
+	os2sm_main.c
