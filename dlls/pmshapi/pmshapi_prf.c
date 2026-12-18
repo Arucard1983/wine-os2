@@ -17,6 +17,10 @@
 #define WINEOS2_REG_USER_PROFILE "Software\\Wine\\WineOS2\\OS2.INI"
 #define WINEOS2_REG_SYS_PROFILE  "Software\\Wine\\WineOS2\\OS2SYS.INI"
 
+#define MAX_CUSTOM_PROFILES   32
+#define CUSTOM_HINI_BASE      0x10000100U
+#define WINEOS2_REG_PROFILES  "Software\\Wine\\WineOS2\\Profiles"
+
 /* Hive descriptor table for the Extra Keys Inspector */
 typedef struct {
     const char* label;
@@ -29,17 +33,50 @@ static const REG_HIVE_TARGET g_hives[] = {
     { "HKLM\\...\\OS2SYS.INI (System INI)", HKEY_LOCAL_MACHINE, WINEOS2_REG_SYS_PROFILE  }
 };
 
+typedef struct {
+    BOOL in_use;
+    char subkey[256];
+} CUSTOM_PROFILE_SLOT;
+
+static CUSTOM_PROFILE_SLOT g_custom_profiles[MAX_CUSTOM_PROFILES] = {0};
+
+static void extract_ini_basename(const char *pszFileName, char *out_name, size_t out_size) {
+    const char *p = pszFileName;
+    const char *last_sep = NULL;
+    while (*p) {
+        if (*p == '\\' || *p == '/' || *p == ':') last_sep = p;
+        p++;
+    }
+    lstrcpynA(out_name, last_sep ? (last_sep + 1) : pszFileName, (int)out_size);
+    if (out_name[0] == '\0') {
+        lstrcpynA(out_name, "DEFAULT.INI", (int)out_size);
+    }
+}
+
 /* HINI_USERPROFILE = -1 (0xFFFFFFFF), HINI_SYSTEMPROFILE = -2 (0xFFFFFFFE) */
 static HKEY build_profile_target(ULONG hini, const char *pszApp, char *out_key, size_t out_size) {
-    const REG_HIVE_TARGET *target = (hini == 0xFFFFFFFEU) ? &g_hives[1] : &g_hives[0];
+    HKEY root = HKEY_CURRENT_USER;
+    const char *base_subkey = WINEOS2_REG_USER_PROFILE;
+
+    if (hini == 0xFFFFFFFEU) {
+        root = g_hives[1].root;
+        base_subkey = g_hives[1].subkey;
+    } else if (hini >= CUSTOM_HINI_BASE && hini < CUSTOM_HINI_BASE + MAX_CUSTOM_PROFILES) {
+        uint32_t idx = hini - CUSTOM_HINI_BASE;
+        if (g_custom_profiles[idx].in_use) {
+            root = HKEY_CURRENT_USER;
+            base_subkey = g_custom_profiles[idx].subkey;
+        }
+    }
 
     if (pszApp && pszApp[0] != '\0') {
-        snprintf(out_key, out_size, "%s\\%s", target->subkey, pszApp);
+        snprintf(out_key, out_size, "%s\\%s", base_subkey, pszApp);
     } else {
-        snprintf(out_key, out_size, "%s", target->subkey);
+        snprintf(out_key, out_size, "%s", base_subkey);
     }
-    return target->root;
+    return root;
 }
+
 /* =========================================================================
  * NATIVE CORE FUNCTIONS (32-BIT CDECL)
  * ========================================================================= */
@@ -174,6 +211,76 @@ BOOL32 CDECL os2_PrfWriteProfileData(ULONG hini, const char *pszApp, const char 
         return (res == ERROR_SUCCESS) ? TRUE : FALSE;
 }
 
+/* PrfOpenProfile (32-bit #114 / 16-bit #32) */
+ULONG CDECL os2_PrfOpenProfile(ULONG hab, const char *pszFileName) {
+    char basename[128];
+    if (!pszFileName || pszFileName[0] == '\0') return 0;
+
+    extract_ini_basename(pszFileName, basename, sizeof(basename));
+
+    for (uint32_t i = 0; i < MAX_CUSTOM_PROFILES; i++) {
+        if (!g_custom_profiles[i].in_use) {
+            g_custom_profiles[i].in_use = TRUE;
+            snprintf(g_custom_profiles[i].subkey, sizeof(g_custom_profiles[i].subkey),
+                     "%s\\%s", WINEOS2_REG_PROFILES, basename);
+            printf("[PmShApi] PrfOpenProfile('%s') -> hini=0x%08X\n",
+                   pszFileName, CUSTOM_HINI_BASE + i);
+            fflush(stdout);
+            return CUSTOM_HINI_BASE + i;
+        }
+    }
+    return 0;
+}
+
+/* PrfCloseProfile (32-bit #102 / 16-bit #31) */
+BOOL32 CDECL os2_PrfCloseProfile(ULONG hini) {
+    if (hini == 0xFFFFFFFFU || hini == 0xFFFFFFFEU) return TRUE;
+    if (hini >= CUSTOM_HINI_BASE && hini < CUSTOM_HINI_BASE + MAX_CUSTOM_PROFILES) {
+        uint32_t idx = hini - CUSTOM_HINI_BASE;
+        g_custom_profiles[idx].in_use = FALSE;
+        g_custom_profiles[idx].subkey[0] = '\0';
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* PrfQueryProfileSize (32-bit #119 / 16-bit #36) */
+BOOL32 CDECL os2_PrfQueryProfileSize(ULONG hini, const char *pszApp, const char *pszKey, PULONG pulReqLen) {
+    char subkey[512];
+    HKEY hRoot, hKey;
+    DWORD type = 0, size = 0;
+    LONG res;
+
+    if (!pulReqLen) return FALSE;
+    *pulReqLen = 0;
+
+    hRoot = build_profile_target(hini, pszApp, subkey, sizeof(subkey));
+    if (RegOpenKeyExA(hRoot, subkey, 0, KEY_READ | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS) {
+        return FALSE;
+    }
+
+    if (pszKey) {
+        res = RegQueryValueExA(hKey, pszKey, NULL, &type, NULL, &size);
+        RegCloseKey(hKey);
+        if (res == ERROR_SUCCESS) {
+            *pulReqLen = (ULONG)size;
+            return TRUE;
+        }
+        return FALSE;
+    }
+
+    /* If pszKey == NULL, return the necessary size to handle all keys */
+    DWORD num_values = 0, max_name_len = 0;
+    if (RegQueryInfoKeyA(hKey, NULL, NULL, NULL, NULL, NULL, NULL,
+        &num_values, &max_name_len, NULL, NULL, NULL) == ERROR_SUCCESS) {
+        *pulReqLen = (num_values * (max_name_len + 1)) + 1;
+    RegCloseKey(hKey);
+    return TRUE;
+        }
+        RegCloseKey(hKey);
+        return FALSE;
+}
+
 /* =========================================================================
  * 32-BIT LX THUNKS (CPU386_STATE)
  * ========================================================================= */
@@ -220,6 +327,26 @@ uint32_t CDECL os2_Prf32WriteProfileData(CPU386_STATE *cpu) {
         (const char *)(uintptr_t)args[2], /* pszKey */
         (PVOID)(uintptr_t)args[3],        /* pData */
         args[4]                           /* cchDataLen */
+    );
+}
+
+uint32_t CDECL os2_Prf32OpenProfile(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_PrfOpenProfile(args[0], (const char *)(uintptr_t)args[1]);
+}
+
+uint32_t CDECL os2_Prf32CloseProfile(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_PrfCloseProfile(args[0]);
+}
+
+uint32_t CDECL os2_Prf32QueryProfileSize(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_PrfQueryProfileSize(
+        args[0],
+        (const char *)(uintptr_t)args[1],
+                                             (const char *)(uintptr_t)args[2],
+                                             (PULONG)(uintptr_t)args[3]
     );
 }
 
@@ -325,4 +452,40 @@ uint16_t CDECL os2_Prf16WriteProfileData(CPU286_Context *ctx) {
     PVOID       pData  = (dat_sel || dat_off) ? mode16to32(dat_sel, dat_off)               : NULL;
 
     return os2_PrfWriteProfileData(hini, pszApp, pszKey, pData, (ULONG)cchDataLen) ? 1 : 0;
+}
+
+/* Prf16OpenProfile (Ord 32) -> 8 bytes: (HAB hab, PSZ pszFileName) */
+uint32_t CDECL os2_Prf16OpenProfile(CPU286_Context *ctx) {
+    uint32_t hab     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t fn_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fn_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    const char *psz  = (fn_sel || fn_off) ? (const char *)mode16to32(fn_sel, fn_off) : NULL;
+    return cpu286_ret32(ctx, (uint32_t)os2_PrfOpenProfile(hab, psz));
+}
+
+/* Prf16CloseProfile (Ord 31) -> 4 bytes: (HINI hini) */
+uint16_t CDECL os2_Prf16CloseProfile(CPU286_Context *ctx) {
+    uint32_t hini = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_PrfCloseProfile(hini) ? 1 : 0;
+}
+
+/* Prf16QueryProfileSize (Ord 36) -> 16 bytes: (HINI hini, PSZ pszApp, PSZ pszKey, PUSHORT pulReqLen) */
+uint16_t CDECL os2_Prf16QueryProfileSize(CPU286_Context *ctx) {
+    uint32_t hini    = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 12);
+    uint16_t app_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t app_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t key_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t key_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t len_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t len_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    const char *pszApp = (app_sel || app_off) ? (const char *)mode16to32(app_sel, app_off) : NULL;
+    const char *pszKey = (key_sel || key_off) ? (const char *)mode16to32(key_sel, key_off) : NULL;
+    uint16_t   *pLen16 = (len_sel || len_off) ? (uint16_t *)mode16to32(len_sel, len_off)   : NULL;
+    if (!pLen16) return 0;
+
+    ULONG len32 = 0;
+    BOOL32 rc = os2_PrfQueryProfileSize(hini, pszApp, pszKey, &len32);
+    *pLen16 = (uint16_t)len32;
+    return rc ? 1 : 0;
 }

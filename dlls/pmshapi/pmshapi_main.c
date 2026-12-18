@@ -24,11 +24,17 @@ extern uint16_t CDECL os2_Prf16QueryProfileString(CPU286_Context *ctx);
 extern uint16_t CDECL os2_Prf16WriteProfileString(CPU286_Context *ctx);
 extern uint16_t CDECL os2_Prf16QueryProfileData(CPU286_Context *ctx);
 extern uint16_t CDECL os2_Prf16WriteProfileData(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Prf16QueryProfileSize(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Prf16CloseProfile(CPU286_Context *ctx);
+extern uint32_t CDECL os2_Prf16OpenProfile(CPU286_Context *ctx);
 
 extern uint32_t CDECL os2_Prf32QueryProfileString(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Prf32WriteProfileString(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Prf32QueryProfileData(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Prf32WriteProfileData(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Prf32QueryProfileSize(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Prf32CloseProfile(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Prf32OpenProfile(CPU386_STATE *cpu);
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
@@ -59,6 +65,14 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("PMSHAPI", 34, "PRFWRITEPROFILESTRING", 16, os2_Prf16WriteProfileString);
         pfnRegister("PMSHAPI", 37, "PRFQUERYPROFILEDATA",   20, os2_Prf16QueryProfileData);
         pfnRegister("PMSHAPI", 38, "PRFWRITEPROFILEDATA",   18, os2_Prf16WriteProfileData);
+
+        pfnRegister("PMSHAPI", 31, "PRFCLOSEPROFILE",     4,  os2_Prf16CloseProfile);
+        pfnRegister("PMSHAPI", 32, "PRFOPENPROFILE",      8,  os2_Prf16OpenProfile);
+        pfnRegister("PMSHAPI", 36, "PRFQUERYPROFILESIZE", 16, os2_Prf16QueryProfileSize);
+
+        pfnRegister32("PMSHAPI", 102, "PRFCLOSEPROFILE",     os2_Prf32CloseProfile);
+        pfnRegister32("PMSHAPI", 114, "PRFOPENPROFILE",      os2_Prf32OpenProfile);
+        pfnRegister32("PMSHAPI", 119, "PRFQUERYPROFILESIZE", os2_Prf32QueryProfileSize);
 
         pfnRegister32("PMSHAPI", 115, "PRFQUERYPROFILESTRING", os2_Prf32QueryProfileString);
         pfnRegister32("PMSHAPI", 116, "PRFWRITEPROFILESTRING", os2_Prf32WriteProfileString);
