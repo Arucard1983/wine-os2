@@ -23,7 +23,7 @@
 840 cdecl WinQueryWindowRect(long ptr) os2_WinQueryWindowRect
 843 cdecl WinQueryWindowULong(long long) os2_WinQueryWindowULong
 844 cdecl WinQueryWindowUShort(long long) os2_WinQueryWindowUShort
-847 cdecl WinRegisterClass(long ptr ptr long long) os2_WinRegisterClass
+926 cdecl WinRegisterClass(long ptr ptr long long) os2_WinRegisterClass
 850 cdecl WinSetAccelTable(long long long) os2_WinSetAccelTable
 857 cdecl WinSetCp(long long) os2_WinSetCp
 860 cdecl WinSetFocus(long long) os2_WinSetFocus
@@ -47,51 +47,76 @@
 929 cdecl WinSubclassWindow(long ptr) os2_WinSubclassWindow
 938 cdecl WinSetPresParam(long long long ptr) os2_WinSetPresParam
 939 cdecl WinQueryPresParam(long long long ptr long ptr long) os2_WinQueryPresParam
+727 cdecl WinDestroyPointer(long) os2_WinDestroyPointer
+734 cdecl WinDrawPointer(long long long long long) os2_WinDrawPointer
+743 cdecl WinFillRect(long ptr long) os2_WinFillRect
+765 cdecl WinInvalidateRect(long ptr long) os2_WinInvalidateRect
+780 cdecl WinLoadPointer(long long long) os2_WinLoadPointer
+838 cdecl WinQueryWindowProcess(long ptr ptr) os2_WinQueryWindowProcess
+853 cdecl WinSetCapture(long long) os2_WinSetCapture
+866 cdecl WinSetPointer(long long) os2_WinSetPointer
+885 cdecl WinStartTimer(long long long long) os2_WinStartTimer
+886 cdecl WinStopTimer(long long long) os2_WinStopTimer
+823 cdecl WinQueryPointerPos(long ptr) os2_WinQueryPointerPos
+867 cdecl WinSetPointerPos(long long long) os2_WinSetPointerPos
+781 cdecl WinLoadString(long long long long ptr) os2_WinLoadString
 
 # =========================================================================
 # NE 16-BIT Thunks (Offset 10000)
 # =========================================================================
-10001 cdecl Win16Initialize(ptr) os2_Win16Initialize
-10002 cdecl Win16Terminate(ptr) os2_Win16Terminate
-10003 cdecl Win16CreateMsgQueue(ptr) os2_Win16CreateMsgQueue
-10004 cdecl Win16DestroyMsgQueue(ptr) os2_Win16DestroyMsgQueue
-10006 cdecl Win16RegisterClass(ptr) os2_Win16RegisterClass
-10007 cdecl Win16BeginPaint(ptr) os2_Win16BeginPaint
-10008 cdecl Win16EndPaint(ptr) os2_Win16EndPaint
-10009 cdecl Win16CreateStdWindow(ptr) os2_Win16CreateStdWindow
-10010 cdecl Win16DestroyWindow(ptr) os2_Win16DestroyWindow
-10012 cdecl Win16ShowWindow(ptr) os2_Win16ShowWindow
-10014 cdecl Win16SetWindowPos(ptr) os2_Win16SetWindowPos
-10015 cdecl Win16QueryWindowPos(ptr) os2_Win16QueryWindowPos
-10031 cdecl Win16CalcFrameRect(ptr) os2_Win16CalcFrameRect
-10032 cdecl Win16QueryWindowRect(ptr) os2_Win16QueryWindowRect
-10036 cdecl Win16WindowFromID(ptr) os2_Win16WindowFromID
-10041 cdecl Win16QueryWindow(ptr) os2_Win16QueryWindow
-10045 cdecl Win16SetWindowText(ptr) os2_Win16SetWindowText
-10048 cdecl Win16IsWindowVisible(ptr) os2_Win16IsWindowVisible
-10050 cdecl Win16IsWindowEnabled(ptr) os2_Win16IsWindowEnabled
-10054 cdecl Win16QueryWindowUShort(ptr) os2_Win16QueryWindowUShort
-10055 cdecl Win16SetWindowUShort(ptr) os2_Win16SetWindowUShort
-10056 cdecl Win16QueryWindowULong(ptr) os2_Win16QueryWindowULong
-10057 cdecl Win16SetWindowULong(ptr) os2_Win16SetWindowULong
-10063 cdecl Win16PostMsg(ptr) os2_Win16PostMsg
-10064 cdecl Win16SendMsg(ptr) os2_Win16SendMsg
+10246 cdecl Win16Initialize(ptr) os2_Win16Initialize
+10247 cdecl Win16Terminate(ptr) os2_Win16Terminate
+10058 cdecl Win16CreateMsgQueue(ptr) os2_Win16CreateMsgQueue
+10059 cdecl Win16DestroyMsgQueue(ptr) os2_Win16DestroyMsgQueue
+10003 cdecl Win16RegisterClass(ptr) os2_Win16RegisterClass
+10045 cdecl Win16BeginPaint(ptr) os2_Win16BeginPaint
+10046 cdecl Win16EndPaint(ptr) os2_Win16EndPaint
+10140 cdecl Win16CreateStdWindow(ptr) os2_Win16CreateStdWindow
+10007 cdecl Win16DestroyWindow(ptr) os2_Win16DestroyWindow
+10013 cdecl Win16ShowWindow(ptr) os2_Win16ShowWindow
+10008 cdecl Win16SetWindowPos(ptr) os2_Win16SetWindowPos
+10010 cdecl Win16QueryWindowPos(ptr) os2_Win16QueryWindowPos
+10143 cdecl Win16CalcFrameRect(ptr) os2_Win16CalcFrameRect
+10026 cdecl Win16QueryWindowRect(ptr) os2_Win16QueryWindowRect
+10019 cdecl Win16WindowFromID(ptr) os2_Win16WindowFromID
+10025 cdecl Win16QueryWindow(ptr) os2_Win16QueryWindow
+10016 cdecl Win16SetWindowText(ptr) os2_Win16SetWindowText
+10015 cdecl Win16IsWindowVisible(ptr) os2_Win16IsWindowVisible
+10012 cdecl Win16IsWindowEnabled(ptr) os2_Win16IsWindowEnabled
+10029 cdecl Win16QueryWindowUShort(ptr) os2_Win16QueryWindowUShort
+10028 cdecl Win16SetWindowUShort(ptr) os2_Win16SetWindowUShort
+10031 cdecl Win16QueryWindowULong(ptr) os2_Win16QueryWindowULong
+10030 cdecl Win16SetWindowULong(ptr) os2_Win16SetWindowULong
+10069 cdecl Win16PostMsg(ptr) os2_Win16PostMsg
+10061 cdecl Win16SendMsg(ptr) os2_Win16SendMsg
 10065 cdecl Win16GetMsg(ptr) os2_Win16GetMsg
 10068 cdecl Win16DispatchMsg(ptr) os2_Win16DispatchMsg
-10072 cdecl Win16DefWindowProc(ptr) os2_Win16DefWindowProc
-10073 cdecl Win16SetFocus(ptr) os2_Win16SetFocus
-10081 cdecl Win16QuerySysValue(ptr) os2_Win16QuerySysValue
-10091 cdecl Win16DefDlgProc(ptr) os2_Win16DefDlgProc
-10095 cdecl Win16DismissDlg(ptr) os2_Win16DismissDlg
-10096 cdecl Win16SendDlgItemMsg(ptr) os2_Win16SendDlgItemMsg
-10103 cdecl Win16LoadAccelTable(ptr) os2_Win16LoadAccelTable
-10105 cdecl Win16SetAccelTable(ptr) os2_Win16SetAccelTable
+10178 cdecl Win16DefWindowProc(ptr) os2_Win16DefWindowProc
+10077 cdecl Win16SetFocus(ptr) os2_Win16SetFocus
+10149 cdecl Win16QuerySysValue(ptr) os2_Win16QuerySysValue
+10179 cdecl Win16DefDlgProc(ptr) os2_Win16DefDlgProc
+10126 cdecl Win16DismissDlg(ptr) os2_Win16DismissDlg
+10127 cdecl Win16SendDlgItemMsg(ptr) os2_Win16SendDlgItemMsg
+10102 cdecl Win16LoadAccelTable(ptr) os2_Win16LoadAccelTable
+10106 cdecl Win16SetAccelTable(ptr) os2_Win16SetAccelTable
 10139 cdecl Win16MessageBox(ptr) os2_Win16MessageBox
-10161 cdecl Win16QueryAnchorBlock(ptr) os2_Win16QueryAnchorBlock
-10198 cdecl Win16SetCp(ptr) os2_Win16SetCp
-10203 cdecl Win16SetPresParam(ptr) os2_Win16SetPresParam
-10204 cdecl Win16QueryPresParam(ptr) os2_Win16QueryPresParam
-
+10609 cdecl Win16QueryAnchorBlock(ptr) os2_Win16QueryAnchorBlock
+10215 cdecl Win16SetCp(ptr) os2_Win16SetCp
+10301 cdecl Win16SetPresParam(ptr) os2_Win16SetPresParam
+10302 cdecl Win16QueryPresParam(ptr) os2_Win16QueryPresParam
+10027 cdecl Win16QueryWindowProcess(ptr) os2_Win16QueryWindowProcess
+10047 cdecl Win16InvalidateRect(ptr) os2_Win16InvalidateRect
+10075 cdecl Win16SetCapture(ptr) os2_Win16SetCapture
+10084 cdecl Win16StartTimer(ptr) os2_Win16StartTimer
+10085 cdecl Win16StopTimer(ptr) os2_Win16StopTimer
+10087 cdecl Win16LoadPointer(ptr) os2_Win16LoadPointer
+10089 cdecl Win16DestroyPointer(ptr) os2_Win16DestroyPointer
+10092 cdecl Win16SetPointer(ptr) os2_Win16SetPointer
+10125 cdecl Win16DlgBox(ptr) os2_Win16DlgBox
+10173 cdecl Win16FillRect(ptr) os2_Win16FillRect
+10177 cdecl Win16DrawPointer(ptr) os2_Win16DrawPointer
+10095 cdecl Win16SetPointerPos(ptr) os2_Win16SetPointerPos
+10096 cdecl Win16QueryPointerPos(ptr) os2_Win16QueryPointerPos
 
 # =========================================================================
 # LX 32-BIT Thunks (Offset 20000)
@@ -139,4 +164,16 @@
 20929 cdecl Win32SubclassWindow(ptr) os2_Win32SubclassWindow
 20938 cdecl Win32SetPresParam(ptr) os2_Win32SetPresParam
 20939 cdecl Win32QueryPresParam(ptr) os2_Win32QueryPresParam
-
+20727 cdecl Win32DestroyPointer(ptr) os2_Win32DestroyPointer
+20734 cdecl Win32DrawPointer(ptr) os2_Win32DrawPointer
+20743 cdecl Win32FillRect(ptr) os2_Win32FillRect
+20765 cdecl Win32InvalidateRect(ptr) os2_Win32InvalidateRect
+20780 cdecl Win32LoadPointer(ptr) os2_Win32LoadPointer
+20838 cdecl Win32QueryWindowProcess(ptr) os2_Win32QueryWindowProcess
+20853 cdecl Win32SetCapture(ptr) os2_Win32SetCapture
+20866 cdecl Win32SetPointer(ptr) os2_Win32SetPointer
+20885 cdecl Win32StartTimer(ptr) os2_Win32StartTimer
+20886 cdecl Win32StopTimer(ptr) os2_Win32StopTimer
+20823 cdecl Win32QueryPointerPos(ptr) os2_Win32QueryPointerPos
+20867 cdecl Win32SetPointerPos(ptr) os2_Win32SetPointerPos
+20781 cdecl Win32LoadString(ptr) os2_Win32LoadString
