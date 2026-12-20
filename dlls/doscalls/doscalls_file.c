@@ -53,20 +53,33 @@ typedef struct _OS2_FILEFINDBUF16 {
 
 /* Auxiliary function to convert DOS paths to NT native Object Manager paths (\??\) */
 static BOOL resolve_os2_path_via_wine(const char* os2_path, POBJECT_ATTRIBUTES poa, PUNICODE_STRING pus) {
+    char normalized_in[MAX_PATH] = { 0 };
+    char full_path[MAX_PATH] = { 0 };
     ANSI_STRING ansi_str;
     UNICODE_STRING converted_ue;
     NTSTATUS status;
 
-    if (!os2_path || !poa || !pus) return FALSE;
+    if (!os2_path || !poa || !pus || os2_path[0] == '\0') return FALSE;
 
-    RtlInitAnsiString(&ansi_str, os2_path);
+    /* 1. Normalize  '/' to '\' before expand path */
+    lstrcpynA(normalized_in, os2_path, sizeof(normalized_in));
+    for (size_t i = 0; normalized_in[i]; i++) {
+        if (normalized_in[i] == '/') normalized_in[i] = '\\';
+    }
 
-    /* 1. Convert the OS/2 ANSI path string to Unicode standard layout */
+    /* 2. Resolve relative paths (ex: "doom.wad", ".\doom1.wad") to full path C:\... */
+    if (GetFullPathNameA(normalized_in, sizeof(full_path), full_path, NULL) == 0) {
+        return FALSE;
+    }
+
+    RtlInitAnsiString(&ansi_str, full_path);
+
+    /* 3. Convert the OS/2 ANSI path string to Unicode standard layout */
     status = RtlAnsiStringToUnicodeString(&converted_ue, &ansi_str, TRUE);
     if (status != STATUS_SUCCESS) return FALSE;
 
-    /* 2. Allocate and handle the NT namespace prefix L"\\??\\" required by NT Object Manager */
-    pus->MaximumLength = converted_ue.MaximumLength + 10;
+    /* 4. Allocate and handle the NT namespace prefix L"\\??\\" required by NT Object Manager */
+    pus->MaximumLength = converted_ue.MaximumLength + (5 * sizeof(WCHAR));
     pus->Buffer = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, pus->MaximumLength);
     if (!pus->Buffer) {
         RtlFreeUnicodeString(&converted_ue);
@@ -74,14 +87,15 @@ static BOOL resolve_os2_path_via_wine(const char* os2_path, POBJECT_ATTRIBUTES p
     }
 
     swprintf(pus->Buffer, pus->MaximumLength / sizeof(WCHAR), L"\\??\\%s", converted_ue.Buffer);
-    pus->Length = wcslen(pus->Buffer) * sizeof(WCHAR);
+    pus->Length = (USHORT)(wcslen(pus->Buffer) * sizeof(WCHAR));
 
     RtlFreeUnicodeString(&converted_ue);
 
-    /* 3. Initialize final structure properties for native execution mapping */
+    /* 5. Initialize final structure properties for native execution mapping */
     InitializeObjectAttributes(poa, pus, OBJ_CASE_INSENSITIVE, NULL, NULL);
     return TRUE;
 }
+
 
 /* Auxiliary functions for time conversions */
 static void os2_filetime_to_dos(const FILETIME *ft, PFDATE fdate, PFTIME ftime) {
@@ -230,14 +244,19 @@ APIRET CDECL os2_DosOpen(const char* pszFileName, PULONG phFile, PULONG pulActio
         return 2; /* ERROR_FILE_NOT_FOUND */
     }
 
-    alloc_size.QuadPart = cbFile;
+    LARGE_INTEGER *p_alloc_size = NULL;
+    if (cbFile > 0 && nt_disposition != FILE_OPEN) {
+        alloc_size.QuadPart = cbFile;
+        p_alloc_size = &alloc_size;
+    }
 
     /* 4. Use NtCreateFile instead of NtOpenFile to handle dynamic file creation semantically */
+
     status = NtCreateFile(&hFile,
                           access,
                           &oa,
                           &io_status,
-                          &alloc_size,
+                          p_alloc_size,
                           ulAttribute,
                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                           nt_disposition,

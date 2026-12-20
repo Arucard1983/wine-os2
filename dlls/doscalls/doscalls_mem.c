@@ -18,6 +18,15 @@
 /* Shared selector base from doscalls_main.c initialization sequence */
 extern OS2_LDT_ENTRY* virtual_ldt;
 
+#define MAX_OS2_SHMEM 64
+typedef struct {
+    bool  in_use;
+    char  name[MAX_PATH];
+    PVOID base;
+    ULONG size;
+} OS2_SHMEM_ENTRY;
+
+static OS2_SHMEM_ENTRY g_shmem_table[MAX_OS2_SHMEM];
 
 /* =========================================================================
  * 32-BIT NATIVE CORES (LX Subsystem Memory Management - Pure NTDLL)
@@ -102,7 +111,63 @@ APIRET CDECL os2_DosAllocMem(PVOID *ppBaseAddress, ULONG cbSize, ULONG ulFlags) 
     return 0; /* NO_ERROR */
 }
 
+/* DosAllocSharedMem (#300) - APIRET APIENTRY DosAllocSharedMem(PPVOID ppb, PCSZ pszName, ULONG cb, ULONG flag) */
+APIRET CDECL os2_DosAllocSharedMem(PVOID *ppb, PCSZ pszName, ULONG cb, ULONG flag) {
+    if (!ppb || cb == 0) return 87; /* ERROR_INVALID_PARAMETER */
 
+        if (pszName && pszName[0] != '\0') {
+            for (int i = 0; i < MAX_OS2_SHMEM; i++) {
+                if (g_shmem_table[i].in_use && _stricmp(g_shmem_table[i].name, (const char*)pszName) == 0) {
+                    return 183; /* ERROR_ALREADY_EXISTS */
+                }
+            }
+        }
+
+        PVOID base = NULL;
+    APIRET rc = os2_DosAllocMem(&base, cb, flag);
+    if (rc != 0) return rc;
+
+    for (int i = 0; i < MAX_OS2_SHMEM; i++) {
+        if (!g_shmem_table[i].in_use) {
+            g_shmem_table[i].in_use = true;
+            g_shmem_table[i].base   = base;
+            g_shmem_table[i].size   = cb;
+            g_shmem_table[i].name[0] = '\0';
+            if (pszName) lstrcpynA(g_shmem_table[i].name, (const char*)pszName, MAX_PATH);
+            break;
+        }
+    }
+
+    *ppb = base;
+    return 0; /* NO_ERROR */
+}
+
+/* DosGetNamedSharedMem (#301) - APIRET APIENTRY DosGetNamedSharedMem(PPVOID ppb, PCSZ pszName, ULONG flag) */
+APIRET CDECL os2_DosGetNamedSharedMem(PVOID *ppb, PCSZ pszName, ULONG flag) {
+    (void)flag;
+    if (!ppb || !pszName || pszName[0] == '\0') return 87; /* ERROR_INVALID_PARAMETER */
+
+        for (int i = 0; i < MAX_OS2_SHMEM; i++) {
+            if (g_shmem_table[i].in_use && _stricmp(g_shmem_table[i].name, (const char*)pszName) == 0) {
+                *ppb = g_shmem_table[i].base;
+                return 0; /* NO_ERROR */
+            }
+        }
+
+        return 2; /* ERROR_FILE_NOT_FOUND (o chamador vai criar com DosAllocSharedMem) */
+}
+
+/* DosGetSharedMem (#302) - APIRET APIENTRY DosGetSharedMem(PVOID pb, ULONG flag) */
+APIRET CDECL os2_DosGetSharedMem(PVOID pb, ULONG flag) {
+    (void)flag;
+    return pb ? 0 : 87;
+}
+
+/* DosGiveSharedMem (#303) - APIRET APIENTRY DosGiveSharedMem(PVOID pb, PID pid, ULONG flag) */
+APIRET CDECL os2_DosGiveSharedMem(PVOID pb, ULONG pid, ULONG flag) {
+    (void)pid; (void)flag;
+    return pb ? 0 : 87;
+}
 
 
 
@@ -153,6 +218,26 @@ uint32_t os2_Dos32FreeMem(CPU386_STATE *cpu) {
 uint32_t os2_Dos32SetMem(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return os2_DosSetMem((PVOID)(uintptr_t)args[0], args[1], args[2]);
+}
+
+uint32_t os2_Dos32AllocSharedMem(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosAllocSharedMem((PVOID *)(uintptr_t)args[0], (PCSZ)(uintptr_t)args[1], args[2], args[3]);
+}
+
+uint32_t os2_Dos32GetNamedSharedMem(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosGetNamedSharedMem((PVOID *)(uintptr_t)args[0], (PCSZ)(uintptr_t)args[1], args[2]);
+}
+
+uint32_t os2_Dos32GetSharedMem(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosGetSharedMem((PVOID)(uintptr_t)args[0], args[1]);
+}
+
+uint32_t os2_Dos32GiveSharedMem(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosGiveSharedMem((PVOID)(uintptr_t)args[0], args[1], args[2]);
 }
 
 /* =========================================================================

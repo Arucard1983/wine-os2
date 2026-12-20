@@ -109,6 +109,12 @@ extern APIRET CDECL os2_DosQueryModFromEIP(PULONG phMod, PULONG pObjNum, ULONG B
 extern APIRET CDECL os2_DosQueryModuleName(ULONG hmod, ULONG cbName, PCHAR pch);
 extern APIRET CDECL os2_DosError(ULONG error);
 extern APIRET CDECL os2_DosUnwindException(PVOID pHandler, PVOID TargetIP, PVOID pERepRec);
+extern APIRET CDECL os2_DosQueryModuleHandle(const char* pszModname, PULONG phmod);
+
+extern APIRET CDECL os2_DosAllocSharedMem(PVOID *ppb, PCSZ pszName, ULONG cb, ULONG flag);
+extern APIRET CDECL os2_DosGetNamedSharedMem(PVOID *ppb, PCSZ pszName, ULONG flag);
+extern APIRET CDECL os2_DosGetSharedMem(PVOID pb, ULONG flag);
+extern APIRET CDECL os2_DosGiveSharedMem(PVOID pb, ULONG pid, ULONG flag);
 
 /* =========================================================================
  * EXTERNAL LINKS TO 16-BIT EMULATED HANDLERS (NE Subsystem)
@@ -261,6 +267,12 @@ extern uint32_t os2_Dos32Error(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32UnwindException(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32QueryModuleName(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32QueryModFromEIP(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32QueryModuleHandle(CPU386_STATE *cpu);
+
+extern uint32_t os2_Dos32AllocSharedMem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32GetNamedSharedMem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32GetSharedMem(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32GiveSharedMem(CPU386_STATE *cpu);
 
 /* Helper to map standard OS/2 console handles to NT native handles */
 static inline HANDLE map_os2_handle_to_nt(ULONG hFile) {
@@ -536,12 +548,17 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("DOSCALLS", 291, "DOSQUERYCP",                 os2_Dos32QueryCp);
         pfnRegister32("DOSCALLS", 296, "DOSEXITLIST",                os2_Dos32ExitList);
         pfnRegister32("DOSCALLS", 299, "DOSALLOCMEM",                os2_Dos32AllocMem);
+        pfnRegister32("DOSCALLS", 300, "DOSALLOCSHAREDMEM",          os2_Dos32AllocSharedMem);
+        pfnRegister32("DOSCALLS", 301, "DOSGETNAMEDSHAREDMEM",       os2_Dos32GetNamedSharedMem);
+        pfnRegister32("DOSCALLS", 302, "DOSGETSHAREDMEM",            os2_Dos32GetSharedMem);
+        pfnRegister32("DOSCALLS", 303, "DOSGIVESHAREDMEM",           os2_Dos32GiveSharedMem);
         pfnRegister32("DOSCALLS", 304, "DOSFREEMEM",                 os2_Dos32FreeMem);
         pfnRegister32("DOSCALLS", 305, "DOSSETMEM",                  os2_Dos32SetMem);
         pfnRegister32("DOSCALLS", 311, "DOSCREATETHREAD",            os2_Dos32CreateThread);
         pfnRegister32("DOSCALLS", 312, "DOSGETINFOBLOCKS",           os2_Dos32GetInfoBlocks);
         pfnRegister32("DOSCALLS", 318, "DOSLOADMODULE",              os2_Dos32LoadModule);
-        pfnRegister32("DOSCALLS", 319, "DOSQUERYMODULENAME",         os2_Dos32QueryModuleName);
+        pfnRegister32("DOSCALLS", 319, "DOSQUERYMODULEHANDLE",       os2_Dos32QueryModuleHandle);
+        pfnRegister32("DOSCALLS", 320, "DOSQUERYMODULENAME",         os2_Dos32QueryModuleName);
         pfnRegister32("DOSCALLS", 321, "DOSQUERYPROCADDR",           os2_Dos32QueryProcAddr);
         pfnRegister32("DOSCALLS", 322, "DOSFREEMODULE",              os2_Dos32FreeModule);
         pfnRegister32("DOSCALLS", 323, "DOSQUERYAPPTYPE",            os2_Dos32QueryAppType);

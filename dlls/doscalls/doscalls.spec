@@ -48,12 +48,17 @@
 291 cdecl DosQueryCp(long ptr ptr ptr) os2_DosQueryCp
 296 cdecl DosExitList(long ptr) os2_DosExitList
 299 cdecl DosAllocMem(ptr long long) os2_DosAllocMem
+300 cdecl DosAllocSharedMem(ptr ptr long long) os2_DosAllocSharedMem
+301 cdecl DosGetNamedSharedMem(ptr ptr long) os2_DosGetNamedSharedMem
+302 cdecl DosGetSharedMem(ptr long) os2_DosGetSharedMem
+303 cdecl DosGiveSharedMem(ptr long long) os2_DosGiveSharedMem
 304 cdecl DosFreeMem(ptr) os2_DosFreeMem
 305 cdecl DosSetMem(ptr long long) os2_DosSetMem
 311 cdecl DosCreateThread(ptr ptr long long long) os2_DosCreateThread
 312 cdecl DosGetInfoBlocks(ptr ptr) os2_DosGetInfoBlocks
 318 cdecl DosLoadModule(ptr long ptr ptr) os2_DosLoadModule
-319 cdecl DosQueryModuleName(long long ptr) os2_DosQueryModuleName
+319 cdecl DosQueryModuleHandle(ptr ptr) os2_DosQueryModuleHandle
+320 cdecl DosQueryModuleName(long long ptr) os2_DosQueryModuleName
 321 cdecl DosQueryProcAddr(long long ptr ptr) os2_DosQueryProcAddr
 322 cdecl DosFreeModule(long) os2_DosFreeModule
 323 cdecl DosQueryAppType(ptr ptr) os2_DosQueryAppType
@@ -188,12 +193,17 @@
 20283 cdecl Dos32ExecPgm(ptr) os2_Dos32ExecPgm
 20291 cdecl Dos32QueryCp(ptr) os2_Dos32QueryCp
 20299 cdecl Dos32AllocMem(ptr) os2_Dos32AllocMem
+20300 cdecl Dos32AllocSharedMem(ptr) os2_Dos32AllocSharedMem
+20301 cdecl Dos32GetNamedSharedMem(ptr) os2_Dos32GetNamedSharedMem
+20302 cdecl Dos32GetSharedMem(ptr) os2_Dos32GetSharedMem
+20303 cdecl Dos32GiveSharedMem(ptr) os2_Dos32GiveSharedMem
 20304 cdecl Dos32FreeMem(ptr) os2_Dos32FreeMem
 20305 cdecl Dos32SetMem(ptr) os2_Dos32SetMem
 20311 cdecl Dos32CreateThread(ptr) os2_Dos32CreateThread
 20312 cdecl Dos32GetInfoBlocks(ptr) os2_Dos32GetInfoBlocks
 20318 cdecl Dos32LoadModule(ptr) os2_Dos32LoadModule
-20319 cdecl Dos32QueryModuleName(ptr) os2_Dos32QueryModuleName
+20319 cdecl Dos32QueryModuleHandle(ptr) os2_Dos32QueryModuleHandle
+20320 cdecl Dos32QueryModuleName(ptr) os2_Dos32QueryModuleName
 20321 cdecl Dos32QueryProcAddr(ptr) os2_Dos32QueryProcAddr
 20322 cdecl Dos32FreeModule(ptr) os2_Dos32FreeModule
 20323 cdecl Dos32QueryAppType(ptr) os2_Dos32QueryAppType

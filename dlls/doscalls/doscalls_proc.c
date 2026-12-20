@@ -15,6 +15,7 @@
 #include "wineos2_386cpu.h"
 
 typedef uint32_t (CDECL *PFN_wineos2_query_module_name)(uint32_t hmod, uint32_t cbName, char *pch);
+typedef uint32_t (CDECL *PFN_wineos2_dyn_query_module_handle)(const char* mod_name, uint32_t* out_hmod);
 
 /* =========================================================================
  * 32-BIT NATIVE CORES (Subsystem Process APIs - KERNEL32 acceptable wrapper)
@@ -156,7 +157,7 @@ APIRET CDECL os2_DosFreeModule(ULONG hmod) {
         return NO_ERROR;
 }
 
-/* DosQueryModuleName (#319) */
+/* DosQueryModuleName (#320) */
 APIRET CDECL os2_DosQueryModuleName(ULONG hmod, ULONG cbName, PCHAR pch) {
     if (!pch || cbName == 0) return 87; /* ERROR_INVALID_PARAMETER */
 
@@ -183,6 +184,41 @@ APIRET CDECL os2_DosQueryModFromEIP(PULONG phMod, PULONG pObjNum, ULONG BuffLen,
         lstrcpynA(pBuff, "APP", BuffLen);
     }
     return NO_ERROR;
+}
+
+/* DosQueryModuleHandle (#319) - APIRET APIENTRY DosQueryModuleHandle(PCSZ pszModname, PHMODULE phmod) */
+APIRET CDECL os2_DosQueryModuleHandle(const char* pszModname, PULONG phmod) {
+    HMODULE hCore;
+    PFN_wineos2_dyn_query_module_handle pfnDynHandle;
+    uint32_t found_hmod = 0;
+    uint32_t rc;
+
+    if (!pszModname || !phmod || pszModname[0] == '\0') {
+        return 87; /* ERROR_INVALID_PARAMETER */
+    }
+
+    hCore = GetModuleHandleA(NULL);
+    pfnDynHandle = hCore
+    ? (PFN_wineos2_dyn_query_module_handle)GetProcAddress(hCore, "wineos2_dyn_query_module_handle")
+    : NULL;
+
+    if (pfnDynHandle) {
+        rc = pfnDynHandle(pszModname, &found_hmod);
+        if (rc == 0) {
+            *phmod = (ULONG)found_hmod;
+            return NO_ERROR;
+        }
+        return (APIRET)rc; /* ex: 126 = ERROR_MOD_NOT_FOUND */
+    }
+
+    /* Fallback para módulos Win32 já carregados no processo */
+    HMODULE hWinMod = GetModuleHandleA(pszModname);
+    if (hWinMod) {
+        *phmod = (ULONG)(uintptr_t)hWinMod;
+        return NO_ERROR;
+    }
+
+    return 126; /* ERROR_MOD_NOT_FOUND */
 }
 
 /* ========================================================================
@@ -295,5 +331,13 @@ uint32_t os2_Dos32QueryModFromEIP(CPU386_STATE *cpu) {
                                   (PCHAR)(uintptr_t)args[3],
                                   (PULONG)(uintptr_t)args[4],
                                   args[5]
+    );
+}
+
+uint32_t os2_Dos32QueryModuleHandle(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosQueryModuleHandle(
+        (const char *)(uintptr_t)args[0], /* pszModname */
+                                    (PULONG)(uintptr_t)args[1]        /* phmod */
     );
 }
