@@ -20,6 +20,7 @@ OS2_CORE_DLLS=(
     "viocalls.dll"
     "moucalls.dll"
     "quecalls.dll"
+    "os2sm.dll"
     "msg.dll"
     "sesmgr.dll"
     "nls.dll"
@@ -33,6 +34,8 @@ OS2_EXES=(
     "wineos2.exe"
     "rxqueue.exe"
     "rxstack.exe"
+    "wpi.exe"
+    "rexx.exe"
 )
 
 echo "Setup OS/2 Subsystem on prefix: $PREFIX"
