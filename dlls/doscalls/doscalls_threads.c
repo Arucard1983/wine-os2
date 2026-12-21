@@ -297,7 +297,7 @@ static void WINAPI os2_nt_thread_trampoline_286(LPVOID lpParam) {
     }
     os2_unregister_thread_by_tid(tid);
     RtlExitUserThread(0);
-    return 0;
+    return;
 }
 /* Dos16CreateThread (#145) - Pascal 16-bit: (PFNTHREAD pfnFun, PTID pTid, PBYTE pbStack)*/
   uint16_t os2_Dos16CreateThread(CPU286_Context *ctx) {
