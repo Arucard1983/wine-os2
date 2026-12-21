@@ -87,7 +87,7 @@ uint32_t CDECL os2_Gpi32LoadBitmap(CPU386_STATE *cpu) {
 
 uint32_t CDECL os2_Gpi32DeleteBitmap(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
-    return (uint32_t)os2_Gpi32DeleteBitmap(args[0]);
+    return (uint32_t)os2_GpiDeleteBitmap(args[0]);
 }
 
 /* =========================================================================
