@@ -59,7 +59,7 @@ static BOOL msg_lookup_in_file(const char* filename, ULONG msg_id, char* out_raw
 
     uint16_t first_msg = *(uint16_t*)&hdr;
     uint16_t num_msgs  = *(uint16_t*)&hdr;
-    uint8_t  is_16bit  = hdr; /* 0 = 32-bit offsets, 1 = 16-bit offsets */
+    uint8_t  is_16bit  = *hdr; /* 0 = 32-bit offsets, 1 = 16-bit offsets */
 
     if (msg_id < first_msg || msg_id >= (ULONG)(first_msg + num_msgs)) {
         fclose(f);
