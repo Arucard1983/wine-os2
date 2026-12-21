@@ -260,19 +260,20 @@ uint16_t os2_Dos16StopSession(CPU286_Context* ctx) {
 uint32_t os2_Dos32StartSession(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return os2_DosStartSession(
-        (PSTARTDATA32)(uintptr_t)args,
-                               (PULONG)(uintptr_t)args,
-                               (PULONG)(uintptr_t)args
+        (PSTARTDATA32)(uintptr_t)args[0],
+        (PULONG)(uintptr_t)args[1],
+        (PULONG)(uintptr_t)args[2]
     );
 }
 uint32_t os2_Dos32SelectSession(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
-    return os2_DosSelectSession(args);
+    return os2_DosSelectSession(args[0]);
 }
 uint32_t os2_Dos32StopSession(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
-    return os2_DosStopSession(args, args);
+    return os2_DosStopSession(args[0], args[1]);
 }
+
 /* =========================================================================
  • * SUBSYSTEM INITIALIZATION - AUTONOMOUS BOOTSTRAP PIPELINE
  • ========================================================================= */
