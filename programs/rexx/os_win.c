@@ -108,8 +108,8 @@ static int IsWin9X(void)
    }
 #endif
 
-   osinfo.dwOSVersionInfoSize = sizeof(OSVERSIONINFOW);
-   GetVersionExA( &osinfo );
+   osinfo.dwOSVersionInfoSize = sizeof(OSVERSIONINFOA);
+   GetVersionExA( (LPOSVERSIONINFOA)&osinfo );
 
    switch( osinfo.dwPlatformId ) {
       case VER_PLATFORM_WIN32s:        /* Very stupid system */
@@ -194,7 +194,7 @@ static int Win_fork_exec(tsd_t *TSD, environment *env, const char *cmdline, int 
                                                       /* not dynamic        */
                                         "rexx.exe" };
    PROCESS_INFORMATION pinfo;
-   STARTUPINFOW        sinfo;
+   STARTUPINFOA        sinfo;
    DWORD               done;
    char               *execname = NULL;
    const char         *commandline = NULL;
@@ -1097,16 +1097,16 @@ static void Win_wait_async_info(void *async_info)
 int Win_uname(struct regina_utsname *name)              /* MH 10-06-96 */
 {                                                       /* MH 10-06-96 */
    SYSTEM_INFO sysinfo;
-   OSVERSIONINFOEXW osinfo;
+   OSVERSIONINFOEXA osinfo;
    char computername[MAX_COMPUTERNAME_LENGTH+1];
    DWORD namelen = sizeof(computername);
    char buf[128];
 
    ZeroMemory( &sysinfo, sizeof(SYSTEM_INFO) );
-   ZeroMemory( &osinfo, sizeof(OSVERSIONINFOEXW) );
+   ZeroMemory( &osinfo, sizeof(OSVERSIONINFOEXA) );
    GetSystemInfo( &sysinfo );
-   osinfo.dwOSVersionInfoSize = sizeof(OSVERSIONINFOW);
-   GetVersionExA( &osinfo );
+   osinfo.dwOSVersionInfoSize = sizeof(OSVERSIONINFOA);
+   GetVersionExA( (LPOSVERSIONINFOA)&osinfo );
 
    sprintf( buf, "%u.%u", osinfo.dwMajorVersion, osinfo.dwMinorVersion );
    if (osinfo.wServicePackMajor)

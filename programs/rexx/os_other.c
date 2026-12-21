@@ -241,7 +241,7 @@ static int Oth_fork_exec(tsd_t *TSD, environment *env, const char *cmdline, int 
 # else
          args = makeargs(cmdline, '\\');
 # endif
-         rc = spawnvp(P_WAIT, *args, args);
+         rc = spawnvp(P_WAIT, *args, (const char * const *)args);
 #else
          goto USE_SUBENVIR_SYSTEM;
 #endif
@@ -254,7 +254,7 @@ static int Oth_fork_exec(tsd_t *TSD, environment *env, const char *cmdline, int 
 # else
          args = makeargs(cmdline, '\\');
 # endif
-         rc = spawnv(P_WAIT, *args, args);
+         rc = spawnv(P_WAIT, *args, (const char * const *)args);
 #else
          goto USE_SUBENVIR_SYSTEM;
 #endif

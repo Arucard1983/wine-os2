@@ -526,7 +526,7 @@ static int rx_w32_stat( const char *path, struct _stati64 *buffer )
    return rc;
 }
 # else
-static int rx_w32_stat( const char *path, struct _stat *buffer )
+static int rx_w32_stat( const char *path, struct stat *buffer )
 {
    int lastpos;
    int rc;
@@ -722,7 +722,7 @@ static rx_64 positionfile( tsd_t *TSD, const char *bif, int argno, fileboxptr pt
 static void handle_file_error( tsd_t *TSD, fileboxptr ptr, int rc, const char *errmsg, int level) ;
 static int flush_output( tsd_t *TSD, fileboxptr ptr );
 static const char *translateTilde( tsd_t *TSD, const char *src );
-int my_rx_stat(  tsd_t *TSD, const char *src, struct stat *statbuf );
+int my_rx_stat( tsd_t *TSD, const char *src, struct rx_stat_buf *statbuf );
 
 /*
  * Based on the st_mode filed returned from stat(), determine the Regina "stream type".
@@ -6796,7 +6796,7 @@ static const char *translateTilde( tsd_t *TSD, const char *src )
    }
    return copy;
 }
-int my_rx_stat(  tsd_t *TSD, const char *src, struct stat *statbuf )
+int my_rx_stat( tsd_t *TSD, const char *src, struct rx_stat_buf *statbuf )
 {
    int rc;
    char *source = (char *)translateTilde( TSD, src );
@@ -6814,7 +6814,7 @@ static const char *translateTilde( tsd_t *TSD, const char *src )
    return src;
 }
 
-int my_rx_stat(  tsd_t *TSD, const char *src, struct stat *statbuf )
+int my_rx_stat( tsd_t *TSD, const char *src, struct rx_stat_buf *statbuf )
 {
    return rx_stat( src, statbuf ) ;
 }
