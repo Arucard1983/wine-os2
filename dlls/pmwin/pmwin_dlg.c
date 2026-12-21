@@ -24,6 +24,8 @@
 
 typedef ULONG (CDECL *PFN_OS2_WP)(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 typedef const void* (CDECL *PFN_wineos2_find_lx_resource)(uint16_t type, uint16_t id, uint32_t *out_size);
+extern void pmwin_bind_cpu286(CPU286_Context *ctx);
+extern uint32_t pmwin_call_wndproc16(uint16_t sel, uint16_t off, ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 
 #pragma pack(push, 1)
 
@@ -156,7 +158,7 @@ void ensure_pm_frame_class(void) {
     memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc   = pm_bridge_wndproc;
     wc.hInstance     = GetModuleHandleA(NULL);
-    wc.hCursor       = LoadCursorA(NULL, IDC_ARROW);
+    wc.hCursor       = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     wc.lpszClassName = "WineOS2PMFrame";
     RegisterClassA(&wc);

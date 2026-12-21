@@ -67,6 +67,7 @@ CPU286_Context *pmwin_get_cpu286(void) {
     return (CPU286_Context *)TlsGetValue(g_tls_cpu286);
 }
 
+extern ULONG CDECL os2_WinDefWindowProc(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 ULONG pmwin_call_wndproc16(uint16_t wp_sel, uint16_t wp_off,
                            ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
     CPU286_Context *ctx = pmwin_get_cpu286();

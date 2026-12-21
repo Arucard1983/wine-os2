@@ -68,6 +68,8 @@ typedef struct {
 #define MAX_OS2_PM_CLASSES 64
 static OS2_PM_CLASS g_pm_classes[MAX_OS2_PM_CLASSES];
 static int g_pm_class_count = 0;
+extern void pmwin_bind_cpu286(CPU286_Context *ctx);
+extern uint32_t pmwin_call_wndproc16(uint16_t sel, uint16_t off, ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 
 static OS2_PM_CLASS *find_pm_class(const char *pszClassName) {
     if (!pszClassName) return NULL;
@@ -479,7 +481,7 @@ BOOL32 CDECL os2_WinStopTimer(ULONG hab, ULONG hwnd, ULONG idTimer) {
 
 /* WinLoadPointer (#780 / 16-bit #87) */
 ULONG CDECL os2_WinLoadPointer(ULONG hwndDesktop, ULONG hmod, ULONG idres) {
-    return (ULONG)(uintptr_t)LoadCursorA(NULL, IDC_ARROW);
+    return (ULONG)(uintptr_t)LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
 }
 
 /* WinDestroyPointer (#727 / 16-bit #89) */
