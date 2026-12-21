@@ -92,6 +92,9 @@ static int global_module_cache_count = 0;
 extern OS2_LDT_ENTRY virtual_ldt[LDT_MAX_ENTRIES];
 extern uint16_t wineos2_get_callgate_selector(const char* mod_name, uint16_t ordinal);
 extern uint16_t wineos2_get_callgate_selector_by_name(const char* mod_name, const char* func_name);
+extern int wineos2_native_get_export16_by_ordinal(const char* mod_name, uint16_t ordinal, uint16_t* out_sel, uint16_t* out_off);
+extern int wineos2_native_get_export16_by_name(const char* mod_name, const char* func_name, uint16_t* out_sel, uint16_t* out_off);
+
 
 /* Destructor to safely clean up modular memory footprints */
 void wineos2_free_module_cache(void) {
