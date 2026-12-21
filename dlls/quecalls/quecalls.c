@@ -521,27 +521,27 @@ APIRET CDECL os2_DosPeekQueue(HQUEUE hq, PREQUESTDATA32 pRequest, PULONG pcbData
 • ========================================================================= */
 
 uint16_t os2_Dos16CreateQueue(CPU286_Context* ctx) {
-    uint16_t phq_sel   = (uint16_t)mode16to32(ctx->ss, ctx->sp + 8);
-    uint16_t phq_off   = (uint16_t)mode16to32(ctx->ss, ctx->sp + 6);
-    uint16_t order     = (uint16_t)mode16to32(ctx->ss, ctx->sp + 4);
-    uint16_t name_sel  = (uint16_t)mode16to32(ctx->ss, ctx->sp + 2);
-    uint16_t name_off  = (uint16_t)mode16to32(ctx->ss, ctx->sp + 0);
+    uint16_t phq_sel   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t phq_off   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t order     = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t name_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t name_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
     uint16_t* host_phq   = (uint16_t*)mode16to32(phq_sel, phq_off);
     const char* host_str = (const char*)mode16to32(name_sel, name_off);
     if (!host_phq || !host_str) return 87;
     HQUEUE hq32 = 0;
     APIRET rc = os2_DosCreateQueue(&hq32, (ULONG)order, host_str);
-    if (rc == NO_ERROR) *host_phq = (uint16_t)hq32;
-    return (uint16_t)rc;
+    if (rc == NO_ERROR) *host_phq = *(uint16_t*)hq32;
+    return *(uint16_t*)rc;
 }
 
 uint16_t os2_Dos16OpenQueue(CPU286_Context* ctx) {
-    uint16_t pid_sel  = (uint16_t)mode16to32(ctx->ss, ctx->sp + 10);
-    uint16_t pid_off  = (uint16_t)mode16to32(ctx->ss, ctx->sp + 8);
-    uint16_t phq_sel  = (uint16_t)mode16to32(ctx->ss, ctx->sp + 6);
-    uint16_t phq_off  = (uint16_t)mode16to32(ctx->ss, ctx->sp + 4);
-    uint16_t name_sel = (uint16_t)mode16to32(ctx->ss, ctx->sp + 2);
-    uint16_t name_off = (uint16_t)mode16to32(ctx->ss, ctx->sp + 0);
+    uint16_t pid_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t pid_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t phq_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t phq_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t name_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t name_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
     uint16_t* host_pid   = (uint16_t*)mode16to32(pid_sel, pid_off);
     uint16_t* host_phq   = (uint16_t*)mode16to32(phq_sel, phq_off);
     const char* host_str = (const char*)mode16to32(name_sel, name_off);
@@ -550,15 +550,15 @@ uint16_t os2_Dos16OpenQueue(CPU286_Context* ctx) {
     HQUEUE hq32 = 0;
     APIRET rc = os2_DosOpenQueue(&pid32, &hq32, host_str);
     if (rc == NO_ERROR) {
-        if (host_pid) *host_pid = (uint16_t)pid32;
-        *host_phq = (uint16_t)hq32;
+        if (host_pid) *host_pid = *(uint16_t*)pid32;
+        *host_phq = *(uint16_t*)hq32;
     }
-    return (uint16_t)rc;
+    return *(uint16_t*)rc;
 }
 
 uint16_t os2_Dos16CloseQueue(CPU286_Context* ctx) {
-    uint16_t hq = (uint16_t)mode16to32(ctx->ss, ctx->sp + 0);
-    return (uint16_t)os2_DosCloseQueue((HQUEUE)hq);
+    uint16_t hq = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+    return *(uint16_t*)os2_DosCloseQueue((HQUEUE)hq);
 }
 
 uint16_t os2_Dos16WriteQueue(CPU286_Context* ctx) {
@@ -569,7 +569,7 @@ uint16_t os2_Dos16WriteQueue(CPU286_Context* ctx) {
     uint16_t data_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t prio     = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
     OS2_SEGPTR far_ptr = ((uint32_t)data_sel << 16) | data_off;
-    return (uint16_t)os2_DosWriteQueue((HQUEUE)hq, (ULONG)req, (ULONG)cbData, (PVOID)(uintptr_t)far_ptr, (ULONG)(prio & 0xFF));
+    return *(uint16_t*)os2_DosWriteQueue((HQUEUE)hq, (ULONG)req, (ULONG)cbData, (PVOID)(uintptr_t)far_ptr, (ULONG)(prio & 0xFF));
 }
 
 uint16_t os2_Dos16ReadQueue(CPU286_Context* ctx) {
@@ -598,11 +598,11 @@ uint16_t os2_Dos16ReadQueue(CPU286_Context* ctx) {
     if (rc == NO_ERROR) {
         host_req->pid    = (USHORT)req32.pid;
         host_req->ulData = (USHORT)req32.ulData;
-        *host_cb         = (uint16_t)cb32;
+        *host_cb         = *(uint16_t*)cb32;
         *host_pbuf       = (uint32_t)(uintptr_t)pbuf32;
         if (host_prio) *host_prio = prio8;
     }
-    return (uint16_t)rc;
+    return *(uint16_t*)rc;
 }
 
 uint16_t os2_Dos16QueryQueue(CPU286_Context* ctx) {
@@ -613,13 +613,13 @@ uint16_t os2_Dos16QueryQueue(CPU286_Context* ctx) {
     if (!host_cnt) return 87;
     ULONG cnt32 = 0;
     APIRET rc = os2_DosQueryQueue((HQUEUE)hq, &cnt32);
-    if (rc == NO_ERROR) *host_cnt = (uint16_t)cnt32;
-    return (uint16_t)rc;
+    if (rc == NO_ERROR) *host_cnt = *(uint16_t*)cnt32;
+    return *(uint16_t*)rc;
 }
 
 uint16_t os2_Dos16PurgeQueue(CPU286_Context* ctx) {
     uint16_t hq = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
-    return (uint16_t)os2_DosPurgeQueue((HQUEUE)hq);
+    return *(uint16_t*)os2_DosPurgeQueue((HQUEUE)hq);
 }
 
 uint16_t os2_Dos16PeekQueue(CPU286_Context* ctx) {
@@ -651,12 +651,12 @@ uint16_t os2_Dos16PeekQueue(CPU286_Context* ctx) {
     if (rc == NO_ERROR) {
         host_req->pid    = (USHORT)req32.pid;
         host_req->ulData = (USHORT)req32.ulData;
-        *host_cb         = (uint16_t)cb32;
+        *host_cb         = *(uint16_t*)cb32;
         *host_pbuf       = (uint32_t)(uintptr_t)pbuf32;
-        *host_elem       = (uint16_t)elem32;
+        *host_elem       = *(uint16_t*)elem32;
         if (host_prio) *host_prio = prio8;
     }
-    return (uint16_t)rc;
+    return *(uint16_t*)rc;
 }
 
 /* =========================================================================
@@ -665,60 +665,62 @@ uint16_t os2_Dos16PeekQueue(CPU286_Context* ctx) {
 
 uint32_t os2_Dos32CreateQueue(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
-    return os2_DosCreateQueue((PHQUEUE)(uintptr_t)args, args, (const char *)(uintptr_t)args);
+    return os2_DosCreateQueue((PHQUEUE)(uintptr_t)args[0], args[1], (const char *)(uintptr_t)args[2]);
 }
 
 uint32_t os2_Dos32OpenQueue(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
-    return os2_DosOpenQueue((PULONG)(uintptr_t)args, (PHQUEUE)(uintptr_t)args, (const char *)(uintptr_t)args);
+    return os2_DosOpenQueue((PULONG)(uintptr_t)args[0], (PHQUEUE)(uintptr_t)args[1], (const char *)(uintptr_t)args[2]);
 }
 
 uint32_t os2_Dos32CloseQueue(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
-    return os2_DosCloseQueue((HQUEUE)args);
+    return os2_DosCloseQueue((HQUEUE)args[0]);
 }
 
 uint32_t os2_Dos32ReadQueue(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return os2_DosReadQueue(
-        (HQUEUE)args,
-                            (PREQUESTDATA32)(uintptr_t)args,
-                            (PULONG)(uintptr_t)args,
-                            (PVOID *)(uintptr_t)args,
-                            args,
-                            (BOOL)args,
-                            (PBYTE)(uintptr_t)args,
-                            args
+        (HQUEUE)args[0],
+        (PREQUESTDATA32)(uintptr_t)args[1],
+        (PULONG)(uintptr_t)args[2],
+        (PVOID *)(uintptr_t)args[3],
+        args[4],
+        (BOOL)args[5],
+        (PBYTE)(uintptr_t)args[6],
+        args[7]
     );
 }
+
 uint32_t os2_Dos32WriteQueue(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
-    return os2_DosWriteQueue((HQUEUE)args, args, args, (PVOID)(uintptr_t)args, args);
+    return os2_DosWriteQueue((HQUEUE)args[0], args[1], args[2], (PVOID)(uintptr_t)args[3], args[4]);
 }
 
 uint32_t os2_Dos32QueryQueue(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
-    return os2_DosQueryQueue((HQUEUE)args, (PULONG)(uintptr_t)args);
+    return os2_DosQueryQueue((HQUEUE)args[0], (PULONG)(uintptr_t)args[1]);
 }
 
 uint32_t os2_Dos32PurgeQueue(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
-    return os2_DosPurgeQueue((HQUEUE)args);
+    return os2_DosPurgeQueue((HQUEUE)args[0]);
 }
 
 uint32_t os2_Dos32PeekQueue(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return os2_DosPeekQueue(
-        (HQUEUE)args,
-                            (PREQUESTDATA32)(uintptr_t)args,
-                            (PULONG)(uintptr_t)args,
-                            (PVOID *)(uintptr_t)args,
-                            (PULONG)(uintptr_t)args,
-                            (BOOL)args,
-                            (PBYTE)(uintptr_t)args,
-                            args
+        (HQUEUE)args[0],
+        (PREQUESTDATA32)(uintptr_t)args[1],
+        (PULONG)(uintptr_t)args[2],
+        (PVOID *)(uintptr_t)args[3],
+        (PULONG)(uintptr_t)args[4],
+        (BOOL)args[5],
+        (PBYTE)(uintptr_t)args[6],
+        args[7]
     );
 }
+
 
 /* =========================================================================
  • SUBSYSTEM INITIALIZATION - AUTONOMOUS BOOTSTRAP PIPELINE                    *
