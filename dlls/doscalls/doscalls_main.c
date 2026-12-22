@@ -309,6 +309,15 @@ APIRET CDECL os2_DosWrite(ULONG hFile, PVOID pBuffer, ULONG cbWrite, PULONG pByt
         if (pBytesWritten) *pBytesWritten = (ULONG)io_status.Information;
         return NO_ERROR;
     }
+
+    static int err_count = 0;
+    if (err_count < 10) {
+        printf("[SENTINEL WRITE FAIL] hFile=%lu nt_handle=%p cbWrite=%lu status=0x%08lX\n",
+               hFile, nt_handle, cbWrite, (unsigned long)status);
+        fflush(stdout);
+        err_count++;
+    }
+
     return 5; /* ERROR_ACCESS_DENIED */
 }
 
@@ -324,6 +333,12 @@ APIRET CDECL os2_DosRead(ULONG hFile, PVOID pBuffer, ULONG cbRead, PULONG pBytes
         if (pBytesRead) *pBytesRead = (ULONG)io_status.Information;
         return NO_ERROR;
     }
+
+    if (status == STATUS_END_OF_FILE) {
+        if (pBytesRead) *pBytesRead = 0;
+        return NO_ERROR;
+    }
+
     return 232; /* ERROR_PIPE_NOT_CONNECTED */
 }
 
@@ -541,6 +556,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("DOSCALLS", 273, "DOSOPEN",                    os2_Dos32Open);
         pfnRegister32("DOSCALLS", 274, "DOSQUERYCURRENTDIR",         os2_Dos32QueryCurrentDir);
         pfnRegister32("DOSCALLS", 275, "DOSQUERYCURRENTDISK",        os2_Dos32QueryCurrentDisk);
+        pfnRegister32("DOSCALLS", 278, "DOSQUERYFSINFO",             os2_Dos32QueryFSInfo);
         pfnRegister32("DOSCALLS", 279, "DOSQUERYFILEINFO",           os2_Dos32QueryFileInfo);
         pfnRegister32("DOSCALLS", 281, "DOSREAD",                    os2_Dos32Read);
         pfnRegister32("DOSCALLS", 282, "DOSWRITE",                   os2_Dos32Write);

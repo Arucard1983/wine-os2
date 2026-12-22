@@ -36,7 +36,7 @@ APIRET CDECL os2_DosQueryCurrentDisk(PULONG pdisknum, PULONG plogical) {
     }
 
     ULONG drives = GetLogicalDrives();
-    /* Garante que a drive atual e C: (bit 2) aparecem sempre na máscara lógica */
+    /* Check current drive C: (bit 2) have the same logical mask */
     drives |= (1U << 2);
     if (*pdisknum >= 1 && *pdisknum <= 26) {
         drives |= (1U << (*pdisknum - 1));

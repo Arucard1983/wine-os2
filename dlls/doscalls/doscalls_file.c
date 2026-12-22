@@ -572,7 +572,7 @@ APIRET CDECL os2_DosSetPathInfo(const char* pszPathName, ULONG ulInfoLevel,
                                 PVOID pInfoBuf, ULONG cbInfoBuf, ULONG flOptions) {
     if (!pszPathName || !pInfoBuf) return 87; /* ERROR_INVALID_PARAMETER */
     if (ulInfoLevel != 1) return 124;         /* ERROR_INVALID_LEVEL (FIL_STANDARD) */
-        if (cbInfoBuf < sizeof(FILESTATUS3)) return 111; /* ERROR_BUFFER_OVERFLOW */
+    if (cbInfoBuf < (sizeof(FILESTATUS3) - 2)) return 111;
 
             PFILESTATUS3 fs = (PFILESTATUS3)pInfoBuf;
 
@@ -609,8 +609,7 @@ APIRET CDECL os2_DosQueryPathInfo(const char* pszPathName, ULONG ulInfoLevel,
 
     if (!pszPathName || !pInfoBuf) return 87; /* ERROR_INVALID_PARAMETER */
     if (ulInfoLevel != 1) return 124;         /* ERROR_INVALID_LEVEL (FIL_STANDARD) */
-    if (cbInfoBuf < sizeof(FILESTATUS3)) return 111; /* ERROR_BUFFER_OVERFLOW */
-
+    if (cbInfoBuf < (sizeof(FILESTATUS3) - 2)) return 111;          /* Accept FILESTATUS (22B) and FILESTATUS3 (24B) */
 
     if (!GetFileAttributesExA(pszPathName, GetFileExInfoStandard, &fad)) {
         DWORD err = GetLastError();
@@ -619,7 +618,7 @@ APIRET CDECL os2_DosQueryPathInfo(const char* pszPathName, ULONG ulInfoLevel,
     }
 
     PFILESTATUS3 fs = (PFILESTATUS3)pInfoBuf;
-    memset(fs, 0, sizeof(PFILESTATUS3));
+    memset(pInfoBuf, 0, (cbInfoBuf >= sizeof(FILESTATUS3)) ? sizeof(FILESTATUS3) : 22);
 
     os2_filetime_to_dos(&fad.ftCreationTime,   &fs->fdateCreation,   &fs->ftimeCreation);
     os2_filetime_to_dos(&fad.ftLastAccessTime, &fs->fdateLastAccess, &fs->ftimeLastAccess);
@@ -627,10 +626,16 @@ APIRET CDECL os2_DosQueryPathInfo(const char* pszPathName, ULONG ulInfoLevel,
 
     fs->cbFile      = fad.nFileSizeLow;
     fs->cbFileAlloc = (fad.nFileSizeLow + 4095) & ~4095U;
-    fs->attrFile    = fad.dwFileAttributes & 0x37;
+
+    if (cbInfoBuf >= sizeof(FILESTATUS3)) {
+        fs->attrFile = fad.dwFileAttributes & 0x37;
+    } else {
+        *(USHORT*)((BYTE*)pInfoBuf + 20) = (USHORT)(fad.dwFileAttributes & 0x37);
+    }
 
     return NO_ERROR;
 }
+
 
 /* DosFindClose (#263) */
 APIRET CDECL os2_DosFindClose(ULONG hDir) {
