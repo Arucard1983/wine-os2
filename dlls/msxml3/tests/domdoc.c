@@ -4333,12 +4333,12 @@ static void test_removeChild(void)
 
 static void test_replaceChild(void)
 {
+    IXMLDOMNode *node, *node2, *node3, *node4;
     VARIANT_BOOL b;
     IXMLDOMDocument *doc;
     IXMLDOMElement *element, *ba_element;
     IXMLDOMNode *fo_node, *ba_node, *lc_node, *removed_node, *temp_node;
     IXMLDOMNodeList *root_list, *fo_list;
-    IXMLDOMNode *node, *node2, *node3;
     IUnknown * unk1, *unk2;
     HRESULT hr;
     VARIANT v;
@@ -4476,6 +4476,44 @@ static void test_replaceChild(void)
     ok(!wcscmp(str, L"attr=\"value2\""), "Unexpected xml %s\n", debugstr_w(str));
     SysFreeString(str);
 
+    IXMLDOMNode_Release(node3);
+    IXMLDOMNode_Release(node2);
+    IXMLDOMNode_Release(node);
+
+    /* Itself as a child node. */
+    V_VT(&v) = VT_I2;
+    V_I2(&v) = NODE_ELEMENT;
+    hr = IXMLDOMDocument_createNode(doc, v, _bstr_("a"), NULL, &node);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMDocument_createNode(doc, v, _bstr_("b"), NULL, &node2);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMNode_appendChild(node, node2, NULL);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMNode_replaceChild(node, node, node2, NULL);
+    ok(hr == E_FAIL, "Unexpected hr %#lx.\n", hr);
+    IXMLDOMNode_Release(node2);
+    IXMLDOMNode_Release(node);
+
+    /* Your parent as a child node. */
+    V_VT(&v) = VT_I2;
+    V_I2(&v) = NODE_ELEMENT;
+    hr = IXMLDOMDocument_createNode(doc, v, _bstr_("a"), NULL, &node);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMDocument_createNode(doc, v, _bstr_("b"), NULL, &node2);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMDocument_createNode(doc, v, _bstr_("c"), NULL, &node3);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMDocument_createNode(doc, v, _bstr_("d"), NULL, &node4);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMNode_appendChild(node, node2, NULL);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMNode_appendChild(node2, node3, NULL);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMNode_appendChild(node3, node4, NULL);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMNode_replaceChild(node3, node, node4, NULL);
+    ok(hr == E_FAIL, "Unexpected hr %#lx.\n", hr);
+    IXMLDOMNode_Release(node4);
     IXMLDOMNode_Release(node3);
     IXMLDOMNode_Release(node2);
     IXMLDOMNode_Release(node);
@@ -4750,6 +4788,7 @@ static void test_IXMLDOMDocument2(void)
     VARIANT_BOOL b;
     VARIANT var;
     HRESULT hr;
+    BSTR str;
     LONG res;
 
     if (!is_clsid_supported(&CLSID_DOMDocument2, &IID_IXMLDOMDocument2)) return;
@@ -4877,6 +4916,19 @@ static void test_IXMLDOMDocument2(void)
     hr = IXMLDOMDocument2_getProperty(doc2, _bstr_("SelectionNamespaces"), &var);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
     ok(!wcscmp(V_BSTR(&var), L"xmlns:ns=\'uri\'"), "Unexpected value %s.\n", debugstr_w(V_BSTR(&var)));
+    VariantClear(&var);
+
+    str = SysAllocString(L"xmlns:ns=\'uri2\'");
+    V_VT(&var) = VT_BSTR|VT_BYREF;
+    V_BSTRREF(&var) = &str;
+    hr = IXMLDOMDocument2_setProperty(doc2, _bstr_("SelectionNamespaces"), var);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    VariantClear(&var);
+
+    memset(&var, 0, sizeof(var));
+    hr = IXMLDOMDocument2_getProperty(doc2, _bstr_("SelectionNamespaces"), &var);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(!wcscmp(V_BSTR(&var), L"xmlns:ns=\'uri2\'"), "Unexpected value %s.\n", debugstr_w(V_BSTR(&var)));
     VariantClear(&var);
 
     V_VT(&var) = VT_BSTR;
@@ -10444,6 +10496,33 @@ static void test_insertBefore(void)
 
     IXMLDOMElement_Release(elem1);
     IXMLDOMElement_Release(elem2);
+
+    /* Insert itself. */
+    hr = IXMLDOMDocument_createElement(doc, _bstr_("a"), &elem1);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    V_VT(&v) = VT_NULL;
+    hr = IXMLDOMElement_insertBefore(elem1, (IXMLDOMNode *)elem1, v, NULL);
+    ok(hr == E_FAIL, "Unexpected hr %#lx.\n", hr);
+    IXMLDOMElement_Release(elem1);
+
+    /* Insert your own parent node. */
+    hr = IXMLDOMDocument_createElement(doc, _bstr_("a"), &elem1);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMDocument_createElement(doc, _bstr_("b"), &elem2);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMDocument_createElement(doc, _bstr_("c"), &elem3);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMElement_appendChild(elem1, (IXMLDOMNode *)elem2, NULL);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMElement_appendChild(elem2, (IXMLDOMNode *)elem3, NULL);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    V_VT(&v) = VT_NULL;
+    hr = IXMLDOMElement_insertBefore(elem3, (IXMLDOMNode *)elem1, v, NULL);
+    ok(hr == E_FAIL, "Unexpected hr %#lx.\n", hr);
+    IXMLDOMElement_Release(elem1);
+    IXMLDOMElement_Release(elem2);
+    IXMLDOMElement_Release(elem3);
+
     IXMLDOMDocument_Release(doc);
 }
 
@@ -10677,6 +10756,32 @@ static void test_appendChild(void)
     IXMLDOMElement_Release(elem3);
     IXMLDOMDocumentFragment_Release(fragment);
     IXMLDOMDocumentFragment_Release(fragment2);
+
+    /* Append itself. */
+    hr = IXMLDOMDocument_createElement(doc, _bstr_("a"), &elem);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMElement_appendChild(elem, (IXMLDOMNode *)elem, NULL);
+    ok(hr == E_FAIL, "Unexpected hr %#lx.\n", hr);
+    IXMLDOMElement_Release(elem);
+
+    /* Append your own parent: a -> b -> c, append 'a' as a child of 'c'. */
+    hr = IXMLDOMDocument_createElement(doc, _bstr_("a"), &elem);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMDocument_createElement(doc, _bstr_("b"), &elem2);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMDocument_createElement(doc, _bstr_("c"), &elem3);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMElement_appendChild(elem, (IXMLDOMNode *)elem2, NULL);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMElement_appendChild(elem2, (IXMLDOMNode *)elem3, NULL);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    hr = IXMLDOMElement_appendChild(elem3, (IXMLDOMNode *)elem, NULL);
+    ok(hr == E_FAIL, "Unexpected hr %#lx.\n", hr);
+
+    IXMLDOMElement_Release(elem);
+    IXMLDOMElement_Release(elem2);
+    IXMLDOMElement_Release(elem3);
 
     IXMLDOMDocument_Release(doc);
     free_bstrs();
@@ -12984,9 +13089,12 @@ todo_wine {
 
 static void test_parseerror(void)
 {
-    IXMLDOMParseError *error;
+    IXMLDOMParseError *error, *error2;
+    IXMLDOMElement *element;
     IXMLDOMDocument *doc;
+    VARIANT_BOOL b;
     HRESULT hr;
+    BSTR str;
 
     doc = create_document(&IID_IXMLDOMDocument);
 
@@ -13009,7 +13117,54 @@ static void test_parseerror(void)
     hr = IXMLDOMParseError_get_linepos(error, NULL);
     ok(hr == E_INVALIDARG, "Unexpected hr %#lx.\n", hr);
 
+    str = (void *)0xdeadbeef;
+    hr = IXMLDOMParseError_get_srcText(error, &str);
+    todo_wine
+    ok(hr == S_FALSE, "Unexpected hr %#lx.\n", hr);
+    ok(!str, "Unexpected text %s.\n", debugstr_w(str));
+
     IXMLDOMParseError_Release(error);
+
+    /* Source text property. */
+    hr = IXMLDOMDocument_loadXML(doc, _bstr_("<a></ab>"), &b);
+    ok(hr == S_FALSE, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMDocument_get_parseError(doc, &error);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    hr = IXMLDOMDocument_get_parseError(doc, &error2);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(error2 != error, "Unexpected error instance.\n");
+    IXMLDOMParseError_Release(error2);
+    hr = IXMLDOMParseError_get_srcText(error, &str);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(!!str, "Unexpected text %s.\n", debugstr_w(str));
+    ok(!wcscmp(str, L"<a></ab>"), "Unexpected text %s.\n", debugstr_w(str));
+    SysFreeString(str);
+    IXMLDOMParseError_Release(error);
+
+    hr = IXMLDOMDocument_createElement(doc, _bstr_("e"), &element);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMDocument_putref_documentElement(doc, element);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    IXMLDOMElement_Release(element);
+    hr = IXMLDOMDocument_get_parseError(doc, &error);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMParseError_get_srcText(error, &str);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(!!str, "Unexpected text %s.\n", debugstr_w(str));
+    ok(!wcscmp(str, L"<a></ab>"), "Unexpected text %s.\n", debugstr_w(str));
+    SysFreeString(str);
+    IXMLDOMParseError_Release(error);
+    hr = IXMLDOMDocument_loadXML(doc, _bstr_("<a></a>"), &b);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMDocument_get_parseError(doc, &error);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXMLDOMParseError_get_srcText(error, &str);
+    todo_wine
+    ok(hr == S_FALSE, "Unexpected hr %#lx.\n", hr);
+    ok(!str, "Unexpected text %s.\n", debugstr_w(str));
+    IXMLDOMParseError_Release(error);
+
     IXMLDOMDocument_Release(doc);
 }
 
