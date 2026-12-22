@@ -1,1 +1,10 @@
-a
+MODULE    = dive.dll
+IMPORTS   = user32 gdi32 kernel32
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	dive_main.c
+
+SOURCES = \
+	dive_main.c
