@@ -79,6 +79,24 @@ git add include/os2types.h
 git add include/wineos2_386cpu.h 
 git add include/wineos2_286cpu.h
 git add dlls/doscalls
+git add dlls/kbdcalls
+git add dlls/moucalls
+git add dlls/viocalls
+git add dlls/quecalls
+git add dlls/msg
+git add dlls/sesmgr
+git add dlls/nls
+git add dlls/os2sm
+git add dlls/wineos2.cpl
+git add dlls/pmwin
+git add dlls/pmgre
+git add dlls/pmgpi
+git add dlls/pmshapi
+git add dlls/mdm
+git add dlls/mmio
+git add dlls/dive
+git add dlls/so32dll
+git add dlls/tcp32dll
 git add programs/wpi
 git add programs/posix
 git add programs/rexx
@@ -87,7 +105,7 @@ git add programs/rxstack
 git add programs/pmshell
 git add programs/wineos2
 ```
-Also replace doscalls to kbdcalls, viocalls, moucalls, quecalls, msg, sesmgr, nls, os2sm, wineos2.cpl on git commads
+
 
 then compile with the following
 
