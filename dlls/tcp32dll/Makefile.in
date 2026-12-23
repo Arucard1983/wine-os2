@@ -1,1 +1,10 @@
-a
+MODULE    = tcp32dll.dll
+IMPORTS   = ws2_32 kernel32
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	tcp32dll_main.c
+
+SOURCES = \
+	tcp32dll_main.c
