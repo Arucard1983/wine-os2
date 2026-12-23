@@ -24,9 +24,15 @@ OS2_CORE_DLLS=(
     "msg.dll"
     "sesmgr.dll"
     "nls.dll"
+    "mdm.dll"
+    "dive.dll"
+    "mmio.dll"
     "pmwin.dll"
     "pmshapi.dll"
     "pmgpi.dll"
+    "pmgre.dll"
+    "so32dll.dll"
+    "tcp32dll.dll"
 )
 
 OS2_EXES=(
