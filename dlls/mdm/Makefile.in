@@ -1,1 +1,10 @@
-a
+MODULE    = mdm.dll
+IMPORTS   = winmm user32 kernel32
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	mdm_main.c
+
+SOURCES = \
+	mdm_main.c
