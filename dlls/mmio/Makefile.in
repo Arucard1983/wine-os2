@@ -1,1 +1,10 @@
-a
+MODULE    = mmio.dll
+IMPORTS   = winmm kernel32
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	mmio_main.c
+
+SOURCES = \
+	mmio_main.c
