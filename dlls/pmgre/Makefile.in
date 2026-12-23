@@ -1,1 +1,10 @@
-a
+MODULE    = pmgre.dll
+IMPORTS   = gdi32 user32 kernel32
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	pmgre_main.c
+
+SOURCES = \
+	pmgre_main.c

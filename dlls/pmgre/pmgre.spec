@@ -1,0 +1,22 @@
+# pmgre.spec - OS/2 Presentation Manager Graphics Engine (32-bit Dispatchers)
+# Wine-OS/2 Project
+
+62 cdecl os2_pmgre_Gre32Entry2(long long)
+63 cdecl os2_pmgre_Gre32Entry3(long long long)
+64 cdecl os2_pmgre_Gre32Entry4(long long long long)
+65 cdecl os2_pmgre_Gre32Entry5(long long long long long)
+66 cdecl os2_pmgre_Gre32Entry6(long long long long long long)
+67 cdecl os2_pmgre_Gre32Entry7(long long long long long long long)
+68 cdecl os2_pmgre_Gre32Entry8(long long long long long long long long)
+69 cdecl os2_pmgre_Gre32Entry9(long long long long long long long long long)
+70 cdecl os2_pmgre_Gre32Entry10(long long long long long long long long long long)
+
+20062 cdecl os2_Pmgre32_Gre32Entry2(ptr)
+20063 cdecl os2_Pmgre32_Gre32Entry3(ptr)
+20064 cdecl os2_Pmgre32_Gre32Entry4(ptr)
+20065 cdecl os2_Pmgre32_Gre32Entry5(ptr)
+20066 cdecl os2_Pmgre32_Gre32Entry6(ptr)
+20067 cdecl os2_Pmgre32_Gre32Entry7(ptr)
+20068 cdecl os2_Pmgre32_Gre32Entry8(ptr)
+20069 cdecl os2_Pmgre32_Gre32Entry9(ptr)
+20070 cdecl os2_Pmgre32_Gre32Entry10(ptr)
