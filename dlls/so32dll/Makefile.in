@@ -1,1 +1,10 @@
-a
+MODULE    = so32dll.dll
+IMPORTS   = ws2_32 kernel32
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	so32dll_main.c
+
+SOURCES = \
+	so32dll_main.c
