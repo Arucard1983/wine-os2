@@ -241,6 +241,10 @@ extern uint32_t os2_Dos32UnsetExceptionHandler(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32SetSignalExceptionFocus(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32FlatToSel(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32SelToFlat(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32Beep(CPU386_STATE *cpu);
+
+extern uint32_t os2_Dos32SetPriority(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32DevIOCtl(CPU386_STATE *cpu);
 
 extern uint32_t os2_Dos32SetPathInfo(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32QueryPathInfo(CPU386_STATE *cpu);
@@ -273,6 +277,10 @@ extern uint32_t os2_Dos32AllocSharedMem(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32GetNamedSharedMem(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32GetSharedMem(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32GiveSharedMem(CPU386_STATE *cpu);
+
+extern uint32_t os2_Dos32EnterCritSec(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32ExitCritSec(CPU386_STATE *cpu);
+
 
 /* Helper to map standard OS/2 console handles to NT native handles */
 static inline HANDLE map_os2_handle_to_nt(ULONG hFile) {
@@ -538,7 +546,10 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("DOSCALLS", 229, "DOSSLEEP",                   os2_Dos32Sleep);
         pfnRegister32("DOSCALLS", 230, "DOSGETDATETIME",             os2_Dos32GetDateTime);
         pfnRegister32("DOSCALLS", 231, "DOSDEVCONFIG",               os2_Dos32DevConfig);
+        pfnRegister32("DOSCALLS", 232, "DOSENTERCRITSEC",            os2_Dos32EnterCritSec);
+        pfnRegister32("DOSCALLS", 233, "DOSEXITCRITSEC",             os2_Dos32ExitCritSec);
         pfnRegister32("DOSCALLS", 234, "DOSEXIT",                    os2_Dos32Exit);
+        pfnRegister32("DOSCALLS", 236, "DOSSETPRIORITY",             os2_Dos32SetPriority);
         pfnRegister32("DOSCALLS", 237, "DOSRESUMETHREAD",            os2_Dos32ResumeThread);
         pfnRegister32("DOSCALLS", 238, "DOSSUSPENDTHREAD",           os2_Dos32SuspendThread);
         pfnRegister32("DOSCALLS", 254, "DOSRESETBUFFER",             os2_Dos32ResetBuffer);
@@ -561,6 +572,8 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("DOSCALLS", 281, "DOSREAD",                    os2_Dos32Read);
         pfnRegister32("DOSCALLS", 282, "DOSWRITE",                   os2_Dos32Write);
         pfnRegister32("DOSCALLS", 283, "DOSEXECPGM",                 os2_Dos32ExecPgm);
+        pfnRegister32("DOSCALLS", 284, "DOSDEVIOCTL",                os2_Dos32DevIOCtl);
+        pfnRegister32("DOSCALLS", 286, "DOSBEEP",                    os2_Dos32Beep);
         pfnRegister32("DOSCALLS", 291, "DOSQUERYCP",                 os2_Dos32QueryCp);
         pfnRegister32("DOSCALLS", 296, "DOSEXITLIST",                os2_Dos32ExitList);
         pfnRegister32("DOSCALLS", 299, "DOSALLOCMEM",                os2_Dos32AllocMem);

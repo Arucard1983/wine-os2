@@ -23,6 +23,7 @@
 230 cdecl DosGetDateTime(ptr) os2_DosGetDateTime
 231 cdecl DosDevConfig(ptr long) os2_DosDevConfig
 234 cdecl DosExit(long long) os2_DosExit
+236 cdecl DosSetPriority(long long long long) os2_DosSetPriority
 237 cdecl DosResumeThread(long) os2_DosResumeThread
 238 cdecl DosSuspendThread(long) os2_DosSuspendThread
 254 cdecl DosResetBuffer(long) os2_DosResetBuffer
@@ -45,6 +46,8 @@
 281 cdecl DosRead(long ptr long ptr) os2_DosRead
 282 cdecl DosWrite(long ptr long ptr) os2_DosWrite
 283 cdecl DosExecPgm(ptr long long ptr ptr ptr ptr) os2_DosExecPgm
+284 cdecl DosDevIOCtl(long long long ptr long ptr ptr long ptr) os2_DosDevIOCtl
+286 cdecl DosBeep(long long) os2_DosBeep
 291 cdecl DosQueryCp(long ptr ptr ptr) os2_DosQueryCp
 296 cdecl DosExitList(long ptr) os2_DosExitList
 299 cdecl DosAllocMem(ptr long long) os2_DosAllocMem
@@ -98,6 +101,7 @@
 # 16-BIT LEGACY OS/2 THUNKS (NE Subsystem - Offset 10000)
 # =========================================================================
 10005 cdecl Dos16Exit(ptr) os2_Dos16Exit
+10014 cdecl Dos16SetSigHandler(ptr) os2_Dos16SetSigHandler
 10020 cdecl Dos16SemSetWait(ptr) os2_Dos16SemSetWait
 10026 cdecl Dos16ResumeThread(ptr) os2_Dos16ResumeThread
 10027 cdecl Dos16SuspendThread(ptr) os2_Dos16SuspendThread
@@ -105,6 +109,7 @@
 10033 cdecl Dos16GetDateTime(ptr) os2_Dos16GetDateTime
 10034 cdecl Dos16Allocseg(ptr) os2_Dos16Allocseg
 10038 cdecl Dos16ReAllocseg(ptr) os2_Dos16ReAllocseg
+10039 cdecl Dos16FreeSeg(ptr) os2_Dos16FreeSeg
 10041 cdecl Dos16GetHugeShift(ptr) os2_Dos16GetHugeShift
 10049 cdecl Dos16GetMachineMode(ptr) os2_Dos16GetMachineMode
 10050 cdecl Dos16Beep(ptr) os2_Dos16Beep
@@ -117,6 +122,7 @@
 10063 cdecl Dos16FindClose(ptr) os2_Dos16FindClose
 10064 cdecl Dos16FindFirst(ptr) os2_Dos16FindFirst
 10065 cdecl Dos16FindNext(ptr) os2_Dos16FindNext
+10066 cdecl Dos16MkDir(ptr) os2_Dos16MkDir
 10067 cdecl Dos16Move(ptr) os2_Dos16Move
 10068 cdecl Dos16NewSize(ptr) os2_Dos16NewSize
 10070 cdecl Dos16Open(ptr) os2_Dos16Open
@@ -131,8 +137,11 @@
 10083 cdecl Dos16SetFileInfo(ptr) os2_Dos16SetFileInfo
 10084 cdecl Dos16SetFileMode(ptr) os2_Dos16SetFileMode
 10089 cdecl Dos16SetVec(ptr) os2_Dos16SetVec
+10091 cdecl Dos16GetEnv(ptr) os2_Dos16GetEnv
 10092 cdecl Dos16GetVersion(ptr) os2_Dos16GetVersion
 10094 cdecl Dos16GetPID(ptr) os2_Dos16GetPID
+10096 cdecl Dos16SelectDisk2(ptr) os2_Dos16SelectDisk
+10127 cdecl Dos16MemAvail(ptr) os2_Dos16MemAvail
 10130 cdecl Dos16GetCp(ptr) os2_Dos16GetCp
 10137 cdecl Dos16Read(ptr) os2_Dos16Read
 10138 cdecl Dos16Write(ptr) os2_Dos16Write
@@ -169,6 +178,7 @@
 20230 cdecl Dos32GetDateTime(ptr) os2_Dos32GetDateTime
 20231 cdecl Dos32DevConfig(ptr) os2_Dos32DevConfig
 20234 cdecl Dos32Exit(ptr) os2_Dos32Exit
+20236 cdecl Dos32SetPriority(ptr) os2_Dos32SetPriority
 20237 cdecl Dos32ResumeThread(ptr) os2_Dos32ResumeThread
 20238 cdecl Dos32SuspendThread(ptr) os2_Dos32SuspendThread
 20254 cdecl Dos32ResetBuffer(ptr) os2_Dos32ResetBuffer
@@ -191,7 +201,10 @@
 20281 cdecl Dos32Read(ptr) os2_Dos32Read
 20282 cdecl Dos32Write(ptr) os2_Dos32Write
 20283 cdecl Dos32ExecPgm(ptr) os2_Dos32ExecPgm
+20284 cdecl Dos32DevIOCtl(ptr) os2_Dos32DevIOCtl
+20286 cdecl Dos32Beep(ptr) os2_Dos32Beep
 20291 cdecl Dos32QueryCp(ptr) os2_Dos32QueryCp
+20296 cdecl Dos32ExitList(ptr) os2_Dos32ExitList
 20299 cdecl Dos32AllocMem(ptr) os2_Dos32AllocMem
 20300 cdecl Dos32AllocSharedMem(ptr) os2_Dos32AllocSharedMem
 20301 cdecl Dos32GetNamedSharedMem(ptr) os2_Dos32GetNamedSharedMem

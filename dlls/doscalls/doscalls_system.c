@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define WINEOS2_DLL_MODULE
 #include <windows.h>
+#include <winternl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -449,9 +450,75 @@ APIRET CDECL os2_DosUnwindException(PVOID pHandler, PVOID TargetIP, PVOID pERepR
     return NO_ERROR;
 }
 
+/* DosSetPriority (#236) */
+APIRET CDECL os2_DosSetPriority(ULONG scope, ULONG ulClass, LONG delta, ULONG PorTid) {
+    NTSTATUS status = STATUS_SUCCESS;
+
+    if (scope == 0) { /* PRTYS_PROCESS */
+        /* PROCESS_PRIORITY_CLASS: 1=Idle, 2=Normal, 3=High, 4=Realtime/AboveNormal */
+        struct {
+            BOOLEAN Foreground;
+            UCHAR   PriorityClass;
+        } prio_info;
+
+        prio_info.Foreground = (ulClass == 4) ? TRUE : FALSE;
+        if (ulClass == 1)      prio_info.PriorityClass = 1; /* IDLE */
+        else if (ulClass == 3) prio_info.PriorityClass = 3; /* HIGH */
+        else if (ulClass == 4) prio_info.PriorityClass = 2; /* NORMAL + Foreground */
+        else                   prio_info.PriorityClass = 2; /* NORMAL */
+
+        status = NtSetInformationProcess(NtCurrentProcess(), ProcessPriorityClass, &prio_info, sizeof(prio_info));
+    } else if (scope == 2) { /* PRTYS_THREAD */
+        LONG base_prio = 8; /* THREAD_PRIORITY_NORMAL */
+        if (ulClass == 1)      base_prio = 4;  /* IDLE */
+        else if (ulClass == 3) base_prio = 15; /* TIMECRITICAL */
+        else if (ulClass == 4) base_prio = 10; /* FOREGROUNDSERVER */
+        base_prio += delta;
+
+        status = NtSetInformationThread(NtCurrentThread(), ThreadBasePriority, &base_prio, sizeof(base_prio));
+    }
+
+    return (status == STATUS_SUCCESS) ? NO_ERROR : 87; /* ERROR_INVALID_PARAMETER */
+}
+
+/* DosDevIOCtl (#284) */
+APIRET CDECL os2_DosDevIOCtl(ULONG hDevice, ULONG category, ULONG function,
+                             PVOID pParams, ULONG cbParmLenMax, PULONG pcbParmLen,
+                             PVOID pData, ULONG cbDataLenMax, PULONG pcbDataLen) {
+    (void)hDevice; (void)category; (void)function;
+    (void)pParams; (void)cbParmLenMax; (void)pData; (void)cbDataLenMax;
+
+    if (pcbParmLen) *pcbParmLen = 0;
+    if (pcbDataLen) *pcbDataLen = 0;
+    return NO_ERROR;
+}
+
+/* DosBeep (#286 / 16-bit #50) */
+APIRET CDECL os2_DosBeep(ULONG freq, ULONG dur) {
+    if (freq < 37 || freq > 32767) {
+        return 395; /* ERROR_INVALID_FREQUENCY */
+    }
+    if (dur > 0) {
+        LARGE_INTEGER interval;
+        interval.QuadPart = -(LONGLONG)dur * 10000LL;
+        NtDelayExecution(FALSE, &interval);
+    }
+    return NO_ERROR;
+}
+
+
 /* =========================================================================
  * 16-BIT EMULATED CORES (NE Subsystem Environment Marshalling)
  * ========================================================================= */
+
+/* Dos16Beep (#50) - Pascal 16-bit: (USHORT usFrequency, USHORT usDuration) -> 4 bytes */
+uint16_t os2_Dos16Beep(CPU286_Context* ctx) {
+    uint16_t freq = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t dur  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
+    return (uint16_t)os2_DosBeep((ULONG)freq, (ULONG)dur);
+}
+
 
 uint16_t os2_Dos16GetVersion(CPU286_Context* ctx) {
     uint16_t pVer_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
@@ -705,13 +772,6 @@ uint16_t os2_Dos16SetSigHandler(CPU286_Context* ctx) {
     return 0; /* NO_ERROR */
 }
 
-/* Dos16Beep (#33) - Pascal: (USHORT usFreq, USHORT usDuration) -> 4 bytes */
-uint16_t os2_Dos16Beep(CPU286_Context* ctx) {
-    uint16_t freq = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
-    uint16_t dur  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
-    if (freq >= 37 && dur > 0) Beep(freq, dur);
-    return 0;
-}
 
 /* Dos16GetEnv (#91) - Pascal: (PSEL pselEnv, PUSHORT pOffsetCmd) -> 8 bytes */
 uint16_t os2_Dos16GetEnv(CPU286_Context* ctx) {
@@ -868,4 +928,22 @@ uint32_t os2_Dos32UnwindException(CPU386_STATE *cpu) {
         (PVOID)(uintptr_t)args[1],
         (PVOID)(uintptr_t)args[2]
     );
+}
+
+
+uint32_t os2_Dos32SetPriority(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosSetPriority(args[0], args[1], (LONG)args[2], args[3]);
+}
+
+uint32_t os2_Dos32DevIOCtl(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosDevIOCtl(args[0], args[1], args[2],
+                           (PVOID)(uintptr_t)args[3], args[4], (PULONG)(uintptr_t)args[5],
+                           (PVOID)(uintptr_t)args[6], args[7], (PULONG)(uintptr_t)args[8]);
+}
+
+uint32_t os2_Dos32Beep(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_DosBeep(args[0], args[1]);
 }

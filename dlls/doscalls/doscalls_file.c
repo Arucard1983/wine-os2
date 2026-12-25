@@ -572,7 +572,7 @@ APIRET CDECL os2_DosSetPathInfo(const char* pszPathName, ULONG ulInfoLevel,
                                 PVOID pInfoBuf, ULONG cbInfoBuf, ULONG flOptions) {
     if (!pszPathName || !pInfoBuf) return 87; /* ERROR_INVALID_PARAMETER */
     if (ulInfoLevel != 1) return 124;         /* ERROR_INVALID_LEVEL (FIL_STANDARD) */
-    if (cbInfoBuf < (sizeof(FILESTATUS3) - 2)) return 111;
+    if (cbInfoBuf < 22) return 111;
 
             PFILESTATUS3 fs = (PFILESTATUS3)pInfoBuf;
 
@@ -605,11 +605,12 @@ APIRET CDECL os2_DosSetPathInfo(const char* pszPathName, ULONG ulInfoLevel,
 /* DosQueryPathInfo (#223) */
 APIRET CDECL os2_DosQueryPathInfo(const char* pszPathName, ULONG ulInfoLevel,
                                   PVOID pInfoBuf, ULONG cbInfoBuf) {
+
     WIN32_FILE_ATTRIBUTE_DATA fad;
 
     if (!pszPathName || !pInfoBuf) return 87; /* ERROR_INVALID_PARAMETER */
     if (ulInfoLevel != 1) return 124;         /* ERROR_INVALID_LEVEL (FIL_STANDARD) */
-    if (cbInfoBuf < (sizeof(FILESTATUS3) - 2)) return 111;          /* Accept FILESTATUS (22B) and FILESTATUS3 (24B) */
+    if (cbInfoBuf < 22) return 111;         /* Accept FILESTATUS (22B) and FILESTATUS3 (24B) */
 
     if (!GetFileAttributesExA(pszPathName, GetFileExInfoStandard, &fad)) {
         DWORD err = GetLastError();
