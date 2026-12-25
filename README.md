@@ -85,6 +85,7 @@ git add dlls/viocalls
 git add dlls/quecalls
 git add dlls/msg
 git add dlls/sesmgr
+git add dlls/helpmgr
 git add dlls/nls
 git add dlls/os2sm
 git add dlls/wineos2.cpl
@@ -92,6 +93,7 @@ git add dlls/pmwin
 git add dlls/pmgre
 git add dlls/pmgpi
 git add dlls/pmshapi
+git add dlls/pmwp
 git add dlls/mdm
 git add dlls/mmio
 git add dlls/dive
