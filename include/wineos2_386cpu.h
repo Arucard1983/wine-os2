@@ -14,8 +14,8 @@
 #include <windows.h>
 #include <winternl.h>
 #include <ntstatus.h>
-
 #include "os2types.h"
+#include "wineos2_sys3175.h"
 
 /* ============================================================================
  * 1. DYNAMIC 32-BIT SYSCALL TABLE & TRAMPOLINE SETTINGS (Symmetric to NE LDT)
@@ -1008,14 +1008,25 @@ static LONG CALLBACK os2_386_vectored_handler(PEXCEPTION_POINTERS ExceptionInfo)
         }
     }
 
-    if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
-        uint8_t *b = (uint8_t *)(uintptr_t)rec->ExceptionAddress;
-        fprintf(stderr, "[VEH UNHANDLED] EIP=0x%08X | FaultAddr=0x%08X (%s) | Bytes: %02X %02X %02X %02X %02X %02X\n",
-                (uint32_t)(uintptr_t)rec->ExceptionAddress,
-                (uint32_t)rec->ExceptionInformation[1],
-                rec->ExceptionInformation[0] == 0 ? "READ" : (rec->ExceptionInformation[0] == 1 ? "WRITE" : "EXEC"),
-                b[0], b[1], b[2], b[3], b[4], b[5]);
-        fflush(stderr);
+    if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION ||
+        rec->ExceptionCode == EXCEPTION_ILLEGAL_INSTRUCTION ||
+        rec->ExceptionCode == EXCEPTION_PRIV_INSTRUCTION ||
+        rec->ExceptionCode == EXCEPTION_INT_DIVIDE_BY_ZERO ||
+        rec->ExceptionCode == EXCEPTION_INT_OVERFLOW ||
+        rec->ExceptionCode == EXCEPTION_ARRAY_BOUNDS_EXCEEDED ||
+        rec->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
+
+        if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+            uint8_t *b = (uint8_t *)(uintptr_t)rec->ExceptionAddress;
+            fprintf(stderr, "[VEH UNHANDLED] EIP=0x%08X | FaultAddr=0x%08X (%s) | Bytes: %02X %02X %02X %02X %02X %02X\n",
+                    (uint32_t)(uintptr_t)rec->ExceptionAddress,
+                    (uint32_t)rec->ExceptionInformation[1],
+                    rec->ExceptionInformation[0] == 0 ? "READ" : (rec->ExceptionInformation[0] == 1 ? "WRITE" : "EXEC"),
+                    b[0], b[1], b[2], b[3], b[4], b[5]);
+            fflush(stderr);
+        }
+
+        os2_show_sys3175_dialog(rec, ctx);
     }
     
         if (rec->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) {

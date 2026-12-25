@@ -12,6 +12,9 @@
 #include <stdlib.h>
 #include <math.h>
 #include <fenv.h>
+#include <windows.h>
+#include <winternl.h>
+#include "wineos2_sys3175.h"
 
 /* 80-bit float declaration*/
 #if defined(__i386__) || defined(__x86_64__)
@@ -210,7 +213,12 @@ static inline void cpu286_push16(CPU286_Context* ctx, uint16_t value) {
         *stack_ptr = value;
     } else {
         printf("\n[CRITICAL FAULT] Stack Overflow / SS Boundary Violation at SS:SP = %04X:%04X\n", ctx->ss, ctx->sp);
-        exit(139); /* Exit cleanly with log instead of generic crash */
+        os2_show_sys3175_286_dialog(0x0D, "Stack Overflow / SS Boundary Violation (#GP)",
+                            ctx->cs, ctx->ip,
+                            ctx->ax, ctx->bx, ctx->cx, ctx->dx,
+                            ctx->si, ctx->di, ctx->bp, ctx->sp,
+                            ctx->ds, ctx->es, ctx->ss, ctx->flags);
+
     }
 }
 
@@ -218,7 +226,11 @@ static inline uint16_t cpu286_pop16(CPU286_Context* ctx) {
     uint16_t* stack_ptr = (uint16_t*)mode16to32(ctx->ss, ctx->sp);
     if (!stack_ptr) {
         printf("\n[CRITICAL FAULT] Stack Underflow / SS Boundary Violation at SS:SP = %04X:%04X\n", ctx->ss, ctx->sp);
-        exit(139);
+         os2_show_sys3175_286_dialog(0x0D, "Stack Overflow / SS Boundary Violation (#GP)",
+                            ctx->cs, ctx->ip,
+                            ctx->ax, ctx->bx, ctx->cx, ctx->dx,
+                            ctx->si, ctx->di, ctx->bp, ctx->sp,
+                            ctx->ds, ctx->es, ctx->ss, ctx->flags);
     }
     uint16_t value = *stack_ptr;
     ctx->sp += 2;
@@ -691,7 +703,22 @@ static inline void cpu286_trigger_protected_exception(CPU286_Context* ctx, uint8
     /* When the table fails, it triggers the fatal error and exit*/
     printf("[OS/2 KERNEL TRAP] Illegal Fatal Exception #0x%02X at CS:IP = %04X:%04X. Terminating.\n",
            vector, ctx->cs, original_ip);
-    exit(139);
+     /* When the table fails, it triggers the fatal error dialog and exits */
+ const char *vec_name = "Protected Mode Exception";
+ switch (vector) {
+     case 0x00: vec_name = "Divide Error (#DE)"; break;
+     case 0x03: vec_name = "Breakpoint (INT 3)"; break;
+     case 0x04: vec_name = "Overflow (INTO)"; break;
+     case 0x05: vec_name = "BOUND Range Exceeded (#BR)"; break;
+     case 0x06: vec_name = "Invalid Opcode (#UD)"; break;
+     case 0x0D: vec_name = "General Protection Fault (#GP)"; break;
+     case 0x10: vec_name = "x87 FPU Error (#MF)"; break;
+ }
+ os2_show_sys3175_286_dialog(vector, vec_name, ctx->cs, original_ip,
+                             ctx->ax, ctx->bx, ctx->cx, ctx->dx,
+                             ctx->si, ctx->di, ctx->bp, ctx->sp,
+                             ctx->ds, ctx->es, ctx->ss, ctx->flags);
+
 }
 
 
@@ -713,7 +740,12 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
     code_stream = (uint8_t*)mode16to32(ctx->cs, ctx->ip);
     if (!code_stream) {
         printf("\n[CRITICAL GPF] Code Fetch Violation! CS:IP = %04X:%04X out of segment limits.\n", ctx->cs, ctx->ip);
-        exit(139);
+        os2_show_sys3175_286_dialog(0x0D, "Code Fetch Violation! Violation (#GP)",
+                            ctx->cs, ctx->ip,
+                            ctx->ax, ctx->bx, ctx->cx, ctx->dx,
+                            ctx->si, ctx->di, ctx->bp, ctx->sp,
+                            ctx->ds, ctx->es, ctx->ss, ctx->flags);
+
     }
 
     opcode = *code_stream;
@@ -762,7 +794,12 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                      /* On 286 real, if CPL > IOPL in Protected Mode, fires #GP(0) */
                      printf("[CPU TRAP] #GP(0): LOCK prefix violation at CS:IP = %04X:%04X (CPL3 > IOPL%d)\n",
                             ctx->cs, ctx->ip, iopl);
-                     exit(139); // Emulator closes safely
+                     os2_show_sys3175_286_dialog(0x0D, "LOCK prefix violation at CS:IP (#GP)",
+                            ctx->cs, ctx->ip,
+                            ctx->ax, ctx->bx, ctx->cx, ctx->dx,
+                            ctx->si, ctx->di, ctx->bp, ctx->sp,
+                            ctx->ds, ctx->es, ctx->ss, ctx->flags);
+
                  }
 
                  /* If passes the privilege flag, active it and executes
