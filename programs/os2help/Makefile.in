@@ -1,1 +1,13 @@
-a
+MODULE    = os2help.exe
+APPMODE   = -mconsole
+IMPORTS   = kernel32
+
+EXTRADLLFLAGS  = -mconsole
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	os2help_main.c
+
+SOURCES = \
+	os2help_main.c
