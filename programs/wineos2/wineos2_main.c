@@ -29,6 +29,30 @@ __declspec(dllexport) void* CDECL wineos2_get_syscall32_ptr(void) {
     return (void*)virtual_syscall32;
 }
 
+static DWORD g_tls_cpu386_index = TLS_OUT_OF_INDEXES;
+
+__declspec(dllexport) CPU386_STATE* CDECL wineos2_get_current_cpu386(void) {
+    if (g_tls_cpu386_index == TLS_OUT_OF_INDEXES) return NULL;
+    return (CPU386_STATE*)TlsGetValue(g_tls_cpu386_index);
+}
+
+static PVOID g_os2_veh_handle = NULL;
+
+__declspec(dllexport) void CDECL wineos2_ensure_veh(void) {
+    if (!g_os2_veh_handle) {
+        g_os2_veh_handle = RtlAddVectoredExceptionHandler(1, os2_386_vectored_handler);
+    }
+}
+
+__declspec(dllexport) void CDECL wineos2_set_current_cpu386(CPU386_STATE *cpu) {
+    if (g_tls_cpu386_index == TLS_OUT_OF_INDEXES) {
+        g_tls_cpu386_index = TlsAlloc();
+    }
+    if (g_tls_cpu386_index != TLS_OUT_OF_INDEXES) {
+        TlsSetValue(g_tls_cpu386_index, cpu);
+    }
+}
+
 __declspec(dllexport) uint32_t CDECL wineos2_register_syscall32(
     const char* mod_name, uint32_t ordinal, const char* func_name, void* thunk_ptr)
 {
