@@ -1,1 +1,12 @@
-a
+MODULE    = pmwp.dll
+IMPORTLIB = pmwp
+
+IMPORTS   = gdi32 user32 ntdll
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	pmwp_main.c
+
+SOURCES = \
+	pmwp_main.c
