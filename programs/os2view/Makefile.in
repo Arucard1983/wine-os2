@@ -1,1 +1,13 @@
-a
+MODULE    = os2view.exe
+APPMODE   = -mwindows
+IMPORTS   = user32 gdi32 comctl32 comdlg32
+
+ENABLE_ARCHS = i386
+
+EXTRADLLFLAGS  = -mwindows
+
+C_SRCS = \
+	os2view_main.c
+
+SOURCES = \
+	os2view_main.c
