@@ -22,6 +22,7 @@ OS2_CORE_DLLS=(
     "quecalls.dll"
     "os2sm.dll"
     "msg.dll"
+    "helpmgr.dll"
     "sesmgr.dll"
     "nls.dll"
     "mdm.dll"
@@ -31,6 +32,7 @@ OS2_CORE_DLLS=(
     "pmshapi.dll"
     "pmgpi.dll"
     "pmgre.dll"
+    "pmwp.dll"
     "so32dll.dll"
     "tcp32dll.dll"
 )
