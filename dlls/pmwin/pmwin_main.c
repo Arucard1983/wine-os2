@@ -139,8 +139,29 @@ extern uint32_t CDECL os2_Win32SetPointerPos(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Win32QueryPointerPos(CPU386_STATE *cpu);
 extern uint16_t CDECL os2_Win16SetPointerPos(CPU286_Context *ctx);
 extern uint16_t CDECL os2_Win16QueryPointerPos(CPU286_Context *ctx);
-
 extern uint32_t CDECL os2_Win32LoadString(CPU386_STATE *cpu);
+
+extern uint32_t CDECL os2_Win32QueryVisibleRegion(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Win32SetVisibleRegionNotify(CPU386_STATE *cpu);
+
+extern uint32_t os2_Win32GetPS(CPU386_STATE *cpu);              
+extern uint32_t os2_Win32MapWindowPoints(CPU386_STATE *cpu);    
+extern uint32_t os2_Win32OpenWindowDC(CPU386_STATE *cpu);    
+extern uint32_t os2_Win32QueryDesktopWindow(CPU386_STATE *cpu);  
+extern uint32_t os2_Win32QuerySysPointer(CPU386_STATE *cpu); 
+extern uint32_t os2_Win32QueryWindowDC(CPU386_STATE *cpu);    
+extern uint32_t os2_Win32ReleasePS(CPU386_STATE *cpu);      
+extern uint32_t os2_Win32ShowCursor(CPU386_STATE *cpu);          
+extern uint32_t os2_Win32ShowPointer(CPU386_STATE *cpu);        
+extern uint32_t os2_Win32StartTimer(CPU386_STATE *cpu);    
+extern uint32_t os2_Win32StopTimer(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Win32ProcessDlg(CPU386_STATE *cpu);
+
+extern uint32_t CDECL os2_Win32Alarm(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Win32GetKeyState(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Win32QueryCapture(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Win32QueryWindowText(CPU386_STATE *cpu);
+
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
@@ -299,12 +320,32 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("PMWIN", 838, "WINQUERYWINDOWPROCESS", os2_Win32QueryWindowProcess);
         pfnRegister32("PMWIN", 853, "WINSETCAPTURE",         os2_Win32SetCapture);
         pfnRegister32("PMWIN", 866, "WINSETPOINTER",         os2_Win32SetPointer);
-        pfnRegister32("PMWIN", 885, "WINSTARTTIMER",         os2_Win32StartTimer);
-        pfnRegister32("PMWIN", 886, "WINSTOPTIMER",          os2_Win32StopTimer);
+   
+        pfnRegister32("PMWIN", 757, "WINGETPS",             os2_Win32GetPS);
+        pfnRegister32("PMWIN", 788, "WINMAPWINDOWPOINTS",   os2_Win32MapWindowPoints);
+        pfnRegister32("PMWIN", 794, "WINOPENWINDOWDC",      os2_Win32OpenWindowDC);
+        pfnRegister32("PMWIN", 813, "WINQUERYDESKTOPWINDOW",os2_Win32QueryDesktopWindow);
+        pfnRegister32("PMWIN", 828, "WINQUERYSYSPOINTER",   os2_Win32QuerySysPointer);
+        pfnRegister32("PMWIN", 835, "WINQUERYWINDOWDC",     os2_Win32QueryWindowDC);
+        pfnRegister32("PMWIN", 848, "WINRELEASEPS",         os2_Win32ReleasePS);
+        pfnRegister32("PMWIN", 880, "WINSHOWCURSOR",        os2_Win32ShowCursor);
+        pfnRegister32("PMWIN", 881, "WINSHOWPOINTER",       os2_Win32ShowPointer);
+        pfnRegister32("PMWIN", 884, "WINSTARTTIMER",        os2_Win32StartTimer);
+        pfnRegister32("PMWIN", 885, "WINSTOPTIMER",         os2_Win32StopTimer);
 
         pfnRegister32("PMWIN", 823, "WINQUERYPOINTERPOS",    os2_Win32QueryPointerPos);
         pfnRegister32("PMWIN", 867, "WINSETPOINTERPOS",      os2_Win32SetPointerPos);
         pfnRegister32("PMWIN", 781, "WINLOADSTRING", os2_Win32LoadString);
+        pfnRegister32("PMWIN", 1000, "WINQUERYVISIBLEREGION",     os2_Win32QueryVisibleRegion);
+        pfnRegister32("PMWIN", 1001, "WINSETVISIBLEREGIONNOTIFY", os2_Win32SetVisibleRegionNotify);
+
+        pfnRegister32("PMWIN", 701, "WINALARM",            os2_Win32Alarm);
+        pfnRegister32("PMWIN", 752, "WINGETKEYSTATE",      os2_Win32GetKeyState);
+        pfnRegister32("PMWIN", 804, "WINQUERYCAPTURE",     os2_Win32QueryCapture);
+        pfnRegister32("PMWIN", 841, "WINQUERYWINDOWTEXT",  os2_Win32QueryWindowText);
+        pfnRegister32("PMWIN", 852, "WINSETCAPTURE",       os2_Win32SetCapture);
+        pfnRegister32("PMWIN", 796, "WINPROCESSDLG",       os2_Win32ProcessDlg);
+
 
         printf("[PmWin] Autonomous 32-bit PMWIN registration completed.\n");
         fflush(stdout);

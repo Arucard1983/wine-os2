@@ -216,6 +216,10 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
         pmwin_call_wndproc16(cls->wp16_sel, cls->wp16_off, (ULONG)(uintptr_t)hwnd, OS2_WM_CREATE, 0, 0);
         InvalidateRect(hwnd, NULL, TRUE);
     }
+    if (cls && cls->pfnWndProc32) {
+        SetPropA(hwnd, "WineOS2SubProc", (HANDLE)(uintptr_t)cls->pfnWndProc32);
+        InvalidateRect(hwnd, NULL, TRUE);
+    }
 
     printf("[PMWIN] WinCreateStdWindow parent=0x%08X cls='%s' id=%u -> hwnd=0x%08X (err=%lu)\n",
            hwndParent, pszClientClass ? pszClientClass : "", idResources,
@@ -223,7 +227,7 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
     fflush(stdout);
 
     return (ULONG)(uintptr_t)hwnd;
-                                   }
+}
 
 
 
@@ -396,6 +400,21 @@ BOOL32 CDECL os2_WinSetWindowUShort(ULONG hwnd, LONG index, USHORT us) {
 
 /* Win32DefWindowProc (#911) */
 ULONG CDECL os2_WinDefWindowProc(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
+    switch (msg) {
+        case 0x0020: /* OS2_WM_COMMAND (colide com Win32 WM_SETCURSOR!) */
+        case 0x0021: /* OS2_WM_SYSCOMMAND */
+        case 0x0023: /* OS2_WM_PAINT */
+        case 0x003B: /* OS2_WM_INITDLG */
+        case 0x007A: /* OS2_WM_CHAR */
+        case 0x007E: /* OS2_WM_VRNENABLED */
+        case 0x007F: /* OS2_WM_VRNDISABLED */
+            return 0;
+        case 0x0029: /* OS2_WM_CLOSE */
+            PostMessageA((HWND)(uintptr_t)hwnd, WM_CLOSE, 0, 0);
+            return 0;
+        default:
+            break;
+    }
     return (ULONG)DefWindowProcA((HWND)(uintptr_t)hwnd, (UINT)msg,
                                  (WPARAM)mp1, (LPARAM)mp2);
 }
@@ -412,7 +431,7 @@ BOOL32 CDECL os2_WinFillRect(ULONG hps, POS2_RECTL prcl, LONG lColor) {
     rcWin.left   = prcl->xLeft;
     rcWin.right  = prcl->xRight;
 
-    /* Inverte eixo Y do OS/2 (baixo->cima) para Win32 (cima->baixo) se tivermos o HWND */
+    /* Invert Y axis of OS/2 (down->up) to Win32 (up->down) if had  HWND */
     if (hwnd && GetClientRect(hwnd, &rcClient)) {
         int h = rcClient.bottom - rcClient.top;
         rcWin.top    = h - prcl->yTop;
@@ -505,7 +524,7 @@ BOOL32 CDECL os2_WinDrawPointer(ULONG hps, LONG x, LONG y, ULONG hptr, ULONG fs)
 /* WinSetPointerPos (#868 / 16-bit #95) */
 BOOL32 CDECL os2_WinSetPointerPos(ULONG hwndDesktop, LONG x, LONG y) {
     int screen_h = GetSystemMetrics(SM_CYSCREEN);
-    /* Converte Y do OS/2 (0 em baixo) para Win32 (0 em cima) */
+    /* Convert Y from OS/2 (0 bottom) para Win32 (0 up) */
     int win_y = screen_h - (int)y - 1;
     return SetCursorPos((int)x, win_y) ? TRUE : FALSE;
 }
@@ -521,6 +540,145 @@ BOOL32 CDECL os2_WinQueryPointerPos(ULONG hwndDesktop, POS2_POINTL pptl) {
     pptl->y = screen_h - pt.y - 1;
     return TRUE;
 }
+
+/* Win32QueryVisibleRegion (#1000) */
+ULONG CDECL os2_WinQueryVisibleRegion(ULONG hwnd, ULONG hrgn) {
+    (void)hwnd;
+    (void)hrgn;
+    /* RGN_RECT (1) means that the client window is filled with a single rectangle */
+    return 1;
+}
+
+/* WinSetVisibleRegionNotify (#1001) */
+BOOL32 CDECL os2_WinSetVisibleRegionNotify(ULONG hwnd, BOOL32 fEnable) {
+    if (!hwnd) return FALSE;
+    if (fEnable) {
+        PostMessageA((HWND)(uintptr_t)hwnd, 0x007E, (WPARAM)TRUE, 0);
+    }
+    return TRUE;
+}
+
+ULONG CDECL os2_WinGetPS(ULONG hwnd) {
+    return (ULONG)(uintptr_t)GetDC((HWND)(uintptr_t)hwnd);
+}
+
+BOOL32 CDECL os2_WinReleasePS(ULONG hps) {
+    HDC hdc = (HDC)(uintptr_t)hps;
+    return ReleaseDC(WindowFromDC(hdc), hdc) ? 1 : 0;
+}
+
+ULONG CDECL os2_WinOpenWindowDC(ULONG hwnd) {
+    return (ULONG)(uintptr_t)GetDC((HWND)(uintptr_t)hwnd);
+}
+
+ULONG CDECL os2_WinQueryWindowDC(ULONG hwnd) {
+    return (ULONG)(uintptr_t)GetDC((HWND)(uintptr_t)hwnd);
+}
+
+ULONG CDECL os2_WinQueryDesktopWindow(ULONG hab) {
+    (void)hab;
+    return (ULONG)(uintptr_t)GetDesktopWindow();
+}
+
+BOOL32 CDECL os2_WinMapWindowPoints(ULONG hwndFrom, ULONG hwndTo, PVOID prgptl, LONG cwpt) {
+    POINT *pts = (POINT *)prgptl;
+    HWND hFrom = (hwndFrom == 1) ? GetDesktopWindow() : (HWND)(uintptr_t)hwndFrom;
+    HWND hTo   = (hwndTo == 1)   ? GetDesktopWindow() : (HWND)(uintptr_t)hwndTo;
+
+    if (!pts || cwpt <= 0) return 0;
+
+    RECT rcFrom = {0}, rcTo = {0};
+    GetClientRect(hFrom, &rcFrom);
+    GetClientRect(hTo, &rcTo);
+
+    for (LONG i = 0; i < cwpt; i++) pts[i].y = rcFrom.bottom - pts[i].y;
+    MapWindowPoints(hFrom, hTo, pts, (UINT)cwpt);
+    for (LONG i = 0; i < cwpt; i++) pts[i].y = rcTo.bottom - pts[i].y;
+    return 1;
+}
+
+ULONG CDECL os2_WinQuerySysPointer(ULONG hwndDesktop, LONG iptr, BOOL32 fLoad) {
+    LPCSTR id = (LPCSTR)IDC_ARROW;
+    (void)hwndDesktop; (void)fLoad;
+
+    if (iptr == 2) id = (LPCSTR)IDC_WAIT;
+    else if (iptr == 3) id = (LPCSTR)IDC_IBEAM;
+    return (ULONG)(uintptr_t)LoadCursorA(NULL, id);
+}
+
+
+BOOL32 CDECL os2_WinShowCursor(ULONG hwnd, BOOL32 fShow) {
+    HWND h = (HWND)(uintptr_t)hwnd;
+    return (fShow ? ShowCaret(h) : HideCaret(h)) ? 1 : 0;
+}
+
+BOOL32 CDECL os2_WinShowPointer(ULONG hwndDesktop, BOOL32 fShow) {
+    (void)hwndDesktop;
+    ShowCursor(fShow ? TRUE : FALSE);
+    return 1;
+}
+
+/* Win32QueryWindowText (#841) */
+LONG CDECL os2_WinQueryWindowText(ULONG hwnd, LONG cchBufferMax, PSZ pszBuffer) {
+    if (!pszBuffer || cchBufferMax <= 0) return 0;
+    pszBuffer[0] = '\0';
+    if (!hwnd) return 0;
+    return (LONG)GetWindowTextA((HWND)(uintptr_t)hwnd, (LPSTR)pszBuffer, (int)cchBufferMax);
+}
+
+/* Win32QueryCapture (#804) */
+ULONG CDECL os2_WinQueryCapture(ULONG hwndDesktop) {
+    (void)hwndDesktop;
+    HWND hCap = GetCapture();
+    return hCap ? (ULONG)(uintptr_t)hCap : 0;
+}
+
+/* Win32GetKeyState (#752) */
+LONG CDECL os2_WinGetKeyState(ULONG hwndDesktop, LONG vkey) {
+    (void)hwndDesktop;
+    int win_vk = (int)vkey;
+    /* Mapeia Virtual Keys comuns do OS/2 PM (VK_*) para Win32 */
+    switch (vkey) {
+        case 0x05: win_vk = VK_SHIFT;   break; /* VK_SHIFT */
+        case 0x06: win_vk = VK_CONTROL; break; /* VK_CTRL */
+        case 0x07: win_vk = VK_MENU;    break; /* VK_ALT */
+        case 0x08: win_vk = VK_PAUSE;   break; /* VK_PAUSE */
+        case 0x09: win_vk = VK_CAPITAL; break; /* VK_CAPSLOCK */
+        case 0x0A: win_vk = VK_NUMLOCK; break; /* VK_NUMLOCK */
+        case 0x0B: win_vk = VK_SCROLL;  break; /* VK_SCRLLOCK */
+        case 0x0E: win_vk = VK_BACK;    break; /* VK_BACKSPACE */
+        case 0x0F: win_vk = VK_TAB;     break; /* VK_TAB */
+        case 0x11: win_vk = VK_RETURN;  break; /* VK_NEWLINE */
+        case 0x12: win_vk = VK_RETURN;  break; /* VK_ENTER */
+        case 0x13: win_vk = VK_ESCAPE;  break; /* VK_ESC */
+        case 0x14: win_vk = VK_SPACE;   break; /* VK_SPACE */
+        case 0x15: win_vk = VK_PRIOR;   break; /* VK_PAGEUP */
+        case 0x16: win_vk = VK_NEXT;    break; /* VK_PAGEDOWN */
+        case 0x17: win_vk = VK_END;     break; /* VK_END */
+        case 0x18: win_vk = VK_HOME;    break; /* VK_HOME */
+        case 0x19: win_vk = VK_LEFT;    break; /* VK_LEFT */
+        case 0x1A: win_vk = VK_UP;      break; /* VK_UP */
+        case 0x1B: win_vk = VK_RIGHT;   break; /* VK_RIGHT */
+        case 0x1C: win_vk = VK_DOWN;    break; /* VK_DOWN */
+        case 0x1E: win_vk = VK_INSERT;  break; /* VK_INSERT */
+        case 0x1F: win_vk = VK_DELETE;  break; /* VK_DELETE */
+        default:
+            /* VK_F1..VK_F12 no OS/2 sao 0x20..0x2B */
+            if (vkey >= 0x20 && vkey <= 0x2B) {
+                win_vk = VK_F1 + (int)(vkey - 0x20);
+            }
+            break;
+    }
+    return (LONG)GetKeyState(win_vk);
+}
+
+/* Win32Alarm (#701) */
+BOOL32 CDECL os2_WinAlarm(ULONG hwndDesktop, ULONG rgfType) {
+    (void)hwndDesktop; (void)rgfType;
+    MessageBeep(MB_OK);
+    return TRUE;
+}
+
 
 /* =========================================================================
  * 32-BIT LX THUNKS (CPU386_STATE)
@@ -695,6 +853,93 @@ uint32_t CDECL os2_Win32QueryPointerPos(CPU386_STATE *cpu) {
     return (uint32_t)os2_WinQueryPointerPos(args[0], (POS2_POINTL)(uintptr_t)args[1]);
 }
 
+uint32_t CDECL os2_Win32QueryVisibleRegion(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinQueryVisibleRegion(args[0], args[1]);
+}
+
+uint32_t CDECL os2_Win32SetVisibleRegionNotify(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinSetVisibleRegionNotify(args[0], (BOOL32)args[1]);
+}
+
+/* #757: Win32GetPS(HWND hwnd) -> HPS */
+uint32_t os2_Win32GetPS(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    HWND hwnd = (HWND)(uintptr_t)args[0];
+    return (uint32_t)(uintptr_t)GetDC(hwnd);
+}
+
+/* #848: Win32ReleasePS(HPS hps) -> BOOL32 */
+uint32_t os2_Win32ReleasePS(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    HDC hdc = (HDC)(uintptr_t)args[0];
+    HWND hwnd = WindowFromDC(hdc);
+    return ReleaseDC(hwnd, hdc) ? 1 : 0;
+}
+
+/* #794: Win32OpenWindowDC(HWND hwnd) -> HDC */
+uint32_t os2_Win32OpenWindowDC(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    HWND hwnd = (HWND)(uintptr_t)args[0];
+    return (uint32_t)(uintptr_t)GetDC(hwnd);
+}
+
+/* #835: Win32QueryWindowDC(HWND hwnd) -> HDC */
+uint32_t os2_Win32QueryWindowDC(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    HWND hwnd = (HWND)(uintptr_t)args[0];
+    return (uint32_t)(uintptr_t)GetDC(hwnd);
+}
+
+/* #813: Win32QueryDesktopWindow(HAB hab) -> HWND */
+uint32_t os2_Win32QueryDesktopWindow(CPU386_STATE *cpu) {
+    return (uint32_t)(uintptr_t)GetDesktopWindow();
+}
+
+/* #788: Win32MapWindowPoints(HWND hwndFrom, HWND hwndTo, PPOINTL prgptl, LONG cwpt) -> BOOL32 */
+uint32_t CDECL os2_Win32MapWindowPoints(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinMapWindowPoints(args[0], args[1], (PVOID)(uintptr_t)args[2], (LONG)args[3]);
+}
+
+/* #828: Win32QuerySysPointer(HWND hwndDesktop, LONG iptr, BOOL32 fLoad) -> HPOINTER */
+uint32_t CDECL os2_Win32QuerySysPointer(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinQuerySysPointer(args[0], (LONG)args[1], (BOOL32)args[2]);
+}
+
+/* #880: Win32ShowCursor(HWND hwnd, BOOL32 fShow) -> BOOL32 */
+uint32_t CDECL os2_Win32ShowCursor(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinShowCursor(args[0], (BOOL32)args[1]);
+}
+
+/* #881: Win32ShowPointer(HWND hwndDesktop, BOOL32 fShow) -> BOOL32 */
+uint32_t CDECL os2_Win32ShowPointer(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinShowPointer(args[0], (BOOL32)args[1]);
+}
+
+uint32_t CDECL os2_Win32QueryWindowText(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinQueryWindowText(args[0], (LONG)args[1], (PSZ)(uintptr_t)args[2]);
+}
+
+uint32_t CDECL os2_Win32QueryCapture(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinQueryCapture(args[0]);
+}
+
+uint32_t CDECL os2_Win32GetKeyState(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinGetKeyState(args[0], (LONG)args[1]);
+}
+
+uint32_t CDECL os2_Win32Alarm(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinAlarm(args[0], args[1]);
+}
 
 /* =========================================================================
  * 16-BIT NE THUNKS (CPU286_Context - Pascal Calling Convention)

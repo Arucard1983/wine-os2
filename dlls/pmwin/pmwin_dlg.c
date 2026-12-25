@@ -101,11 +101,12 @@ static ULONG dispatch_to_os2_proc(HWND hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
 
     PFN_OS2_WP pfnSub = (PFN_OS2_WP)GetPropA(hwnd, "WineOS2SubProc");
     PFN_OS2_WP pfnDlg = (PFN_OS2_WP)GetPropA(hwnd, "WineOS2DlgProc");
-    if (pfnSub) return pfnSub((ULONG)(uintptr_t)hwnd, msg, mp1, mp2);
-    if (pfnDlg) return pfnDlg((ULONG)(uintptr_t)hwnd, msg, mp1, mp2);
+    if (pfnSub) return (ULONG)os2_386_call_guest((void *)pfnSub, 4, (uint32_t)(uintptr_t)hwnd, msg, mp1, mp2);
+    if (pfnDlg) return (ULONG)os2_386_call_guest((void *)pfnDlg, 4, (uint32_t)(uintptr_t)hwnd, msg, mp1, mp2);
 
     return (ULONG)DefWindowProcA(hwnd, (UINT)msg, (WPARAM)mp1, (LPARAM)mp2);
 }
+
 
 
 #define OS2_WM_PAINT 0x0023
@@ -144,6 +145,12 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
             RemovePropA(hwnd, "WineOS2DlgProc");
             RemovePropA(hwnd, "WineOS2PrevProc");
             return 0;
+        }
+        if (msg == 0x007E || msg == 0x007F) { /* WM_VRNENABLED / WM_VRNDISABLED */
+            return (LRESULT)dispatch_to_os2_proc(hwnd, (ULONG)msg, (ULONG)wParam, (ULONG)lParam);
+        }
+        if (msg == WM_PAINT && pfnSub) {
+            return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_PAINT, 0, 0);
         }
     }
     return DefWindowProcA(hwnd, msg, wParam, lParam);
@@ -432,8 +439,14 @@ ULONG CDECL os2_WinSendDlgItemMsg(ULONG hwndDlg, ULONG idItem, ULONG msg,
 /* Win32DefDlgProc (#910) */
 ULONG CDECL os2_WinDefDlgProc(ULONG hwndDlg, ULONG msg, ULONG mp1, ULONG mp2) {
     /* Never recall pfnDlg to avoid infinite recursion! */
-    return (ULONG)DefWindowProcA((HWND)(uintptr_t)hwndDlg, (UINT)msg,
-                                 (WPARAM)mp1, (LPARAM)mp2);
+    if (msg == 0x0020) { /* OS2_WM_COMMAND: DID_OK (1) ou DID_CANCEL (2) */
+        ULONG id = mp1 & 0xFFFFU;
+        if (id == 1 || id == 2) {
+            os2_WinDismissDlg(hwndDlg, id);
+        }
+        return 0;
+    }
+    return os2_WinDefWindowProc(hwndDlg, msg, mp1, mp2);
 }
 
 
@@ -466,6 +479,7 @@ ULONG CDECL os2_WinLoadDlg(ULONG hwndParent, ULONG hwndOwner, PVOID pfnDlgProc,
     if (pfnDlgProc) {
         SetPropA(hwndDlg, "WineOS2DlgProc", (HANDLE)pfnDlgProc);
     }
+
 
     hCore = GetModuleHandleA(NULL);
     pfnFindRsrc = hCore
@@ -571,6 +585,33 @@ ULONG CDECL os2_WinQueryPresParam(ULONG hwnd, ULONG id1, ULONG id2, PULONG pulId
                                   ULONG cbBuf, PVOID pbBuf, ULONG fs) {
     if (pulId) *pulId = 0;
     return 0;
+}
+
+/* Win32ProcessDlg (#796) */
+ULONG CDECL os2_WinProcessDlg(ULONG hwndDlg) {
+    HWND hDlg = (HWND)(uintptr_t)hwndDlg;
+    if (!hDlg || !IsWindow(hDlg)) return 0xFFFFFFFFU; /* DID_ERROR */
+
+    SetPropA(hDlg, "WineOS2DlgDone",   (HANDLE)(uintptr_t)0);
+    SetPropA(hDlg, "WineOS2DlgResult", (HANDLE)(uintptr_t)0);
+    ShowWindow(hDlg, SW_SHOW);
+    UpdateWindow(hDlg);
+
+    MSG msg;
+    while (IsWindow(hDlg) && !GetPropA(hDlg, "WineOS2DlgDone")) {
+        BOOL ret = GetMessageA(&msg, NULL, 0, 0);
+        if (ret <= 0) {
+            if (ret == 0) PostQuitMessage((int)msg.wParam);
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+
+    ULONG result = (ULONG)(uintptr_t)GetPropA(hDlg, "WineOS2DlgResult");
+    RemovePropA(hDlg, "WineOS2DlgDone");
+    RemovePropA(hDlg, "WineOS2DlgResult");
+    return result;
 }
 
 /* =========================================================================
@@ -691,6 +732,11 @@ uint32_t CDECL os2_Win32QueryPresParam(CPU386_STATE *cpu) {
 uint32_t CDECL os2_Win32LoadString(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return (uint32_t)os2_WinLoadString(args[0], args[1], args[2], (LONG)args[3], (PSZ)(uintptr_t)args[4]);
+}
+
+uint32_t CDECL os2_Win32ProcessDlg(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinProcessDlg(args[0]);
 }
 
 /* =========================================================================
