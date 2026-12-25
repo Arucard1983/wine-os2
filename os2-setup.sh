@@ -44,6 +44,8 @@ OS2_EXES=(
     "rxstack.exe"
     "wpi.exe"
     "rexx.exe"
+    "os2help.exe"
+    "os2view.exe"
 )
 
 echo "Setup OS/2 Subsystem on prefix: $PREFIX"
