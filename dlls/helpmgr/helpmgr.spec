@@ -16,3 +16,5 @@
 20052 cdecl Win32DestroyHelpInstance(ptr) os2_Win32DestroyHelpInstance
 20053 cdecl Win32QueryHelpInstance(ptr) os2_Win32QueryHelpInstance
 20054 cdecl Win32AssociateHelpInstance(ptr) os2_Win32AssociateHelpInstance
+
+@ cdecl helpmgr_launch_viewer(long) helpmgr_launch_viewer

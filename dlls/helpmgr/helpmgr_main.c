@@ -16,6 +16,49 @@ OS2_SYSCALL32_ENTRY* virtual_syscall32 = NULL;
 typedef void* (CDECL *PFN_wineos2_get_syscall32_ptr)(void);
 typedef uint32_t (CDECL *PFN_wineos2_register_syscall32)(const char* mod_name, uint32_t ordinal, const char* func_name, void* thunk_ptr);
 
+#pragma pack(push, 1)
+typedef struct _OS2_HELPINIT {
+    ULONG   cb;
+    ULONG   ulReturnCode;
+    PSZ     pszTutorialName;
+    PVOID   phtHelpTable;
+    ULONG   hmodHelpTableModule;
+    ULONG   hmodAccelActionBarModule;
+    ULONG   idAccelTable;
+    ULONG   idActionBar;
+    PSZ     pszHelpWindowTitle;
+    ULONG   fShowPanelId;
+    PSZ     pszHelpLibraryName;
+} OS2_HELPINIT, *POS2_HELPINIT;
+#pragma pack(pop)
+
+static char g_help_library[MAX_PATH] = {0};
+
+__declspec(dllexport) void CDECL helpmgr_launch_viewer(ULONG panel_id) {
+    (void)panel_id;
+    char resolved_hlp[MAX_PATH] = {0};
+    char cmd[MAX_PATH * 2];
+
+    if (g_help_library[0]) {
+        if (SearchPathA(".;C:\\OS2\\HELP;C:\\OS2\\BOOK", g_help_library, NULL, MAX_PATH, resolved_hlp, NULL) == 0) {
+            lstrcpynA(resolved_hlp, g_help_library, sizeof(resolved_hlp));
+        }
+        snprintf(cmd, sizeof(cmd), "os2view.exe \"%s\"", resolved_hlp);
+    } else {
+        lstrcpynA(cmd, "os2view.exe", sizeof(cmd));
+    }
+
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi = {0};
+    printf("[HELPMGR] Launching viewer: %s\n", cmd);
+    fflush(stdout);
+
+    if (CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
 /* =========================================================================
  * NATIVE CORE FUNCTIONS (32-BIT CDECL)
  * ========================================================================= */
@@ -23,10 +66,16 @@ typedef uint32_t (CDECL *PFN_wineos2_register_syscall32)(const char* mod_name, u
 /* Win32CreateHelpInstance (#51) */
 ULONG CDECL os2_WinCreateHelpInstance(ULONG hab, PVOID phinitHMInitStructure) {
     (void)hab;
-    (void)phinitHMInitStructure;
-    printf("[HELPMGR] WinCreateHelpInstance -> Returning dummy instance 0x00001001\n");
-    fflush(stdout);
-    return 0x00001001U; /* Non-NULL dummy HWND to prevent fatal Help Error dialogs */
+    POS2_HELPINIT pInit = (POS2_HELPINIT)phinitHMInitStructure;
+    if (pInit) {
+        pInit->ulReturnCode = 0; /* Success */
+        if (pInit->pszHelpLibraryName && pInit->pszHelpLibraryName[0]) {
+            lstrcpynA(g_help_library, (const char *)pInit->pszHelpLibraryName, sizeof(g_help_library));
+            printf("[HELPMGR] WinCreateHelpInstance -> Library='%s'\n", g_help_library);
+            fflush(stdout);
+        }
+    }
+    return 0x00001001U; /* Dummy valid HWND */
 }
 
 /* Win32DestroyHelpInstance (#52) */
