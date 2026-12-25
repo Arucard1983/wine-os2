@@ -24,9 +24,16 @@ typedef struct _OS2_RECTL {
     LONG xRight;
     LONG yTop;
 } OS2_RECTL, *POS2_RECTL;
+
+typedef struct _OS2_RGNRECT {
+    ULONG ircStart;
+    ULONG crc;
+    ULONG crcReturned;
+    ULONG ulDirection;
+} OS2_RGNRECT, *POS2_RGNRECT;
 #pragma pack(pop)
 
-/* Converte coordenada Y do OS/2 (baixo->cima) para Win32 GDI (cima->baixo) */
+/* Coordinate Y from OS/2 (down->up) to Win32 GDI (up->down) */
 static inline int os2_y_to_gdi(HDC hdc, LONG os2_y) {
     HWND hwnd = WindowFromDC(hdc);
     RECT rc;
@@ -36,7 +43,7 @@ static inline int os2_y_to_gdi(HDC hdc, LONG os2_y) {
     return (int)os2_y;
 }
 
-/* Mapeia índices de cores padrão do OS/2 PM (CLR_*) para COLORREF Win32 */
+/* Map default OS/2 PM (CLR_*) colors to COLORREF Win32 */
 static COLORREF map_os2_color(LONG lColor) {
     switch (lColor) {
         case -3: /* CLR_BACKGROUND */ return GetSysColor(COLOR_WINDOW);
@@ -61,7 +68,7 @@ static COLORREF map_os2_color(LONG lColor) {
         case 15: /* CLR_BROWN      */ return RGB(128, 128, 0);
         case 16: /* CLR_PALEGRAY   */ return RGB(192, 192, 192);
         default:
-            /* Modo RGB direto (GpiCreateLogColorTable LCOLF_RGB) */
+            /* Direct RGB mode (GpiCreateLogColorTable LCOLF_RGB) */
             return RGB((lColor >> 16) & 0xFF, (lColor >> 8) & 0xFF, lColor & 0xFF);
     }
 }
@@ -132,6 +139,71 @@ BOOL32 CDECL os2_GpiFillRectHelper(ULONG hps, POS2_RECTL prcl, LONG lColor) {
     return TRUE;
 }
 
+ULONG CDECL os2_GpiCreateRegion(ULONG hps, LONG lCount, POS2_RECTL arclRectangles) {
+    (void)hps;
+    if (lCount <= 0 || !arclRectangles) {
+        return (ULONG)(uintptr_t)CreateRectRgn(0, 0, 0, 0);
+    }
+
+    HRGN hrgnTotal = CreateRectRgn(arclRectangles[0].xLeft, arclRectangles[0].yBottom,
+                                   arclRectangles[0].xRight, arclRectangles[0].yTop);
+    for (LONG i = 1; i < lCount; i++) {
+        HRGN hrgnTmp = CreateRectRgn(arclRectangles[i].xLeft, arclRectangles[i].yBottom,
+                                     arclRectangles[i].xRight, arclRectangles[i].yTop);
+        CombineRgn(hrgnTotal, hrgnTotal, hrgnTmp, RGN_OR);
+        DeleteObject(hrgnTmp);
+    }
+    return (ULONG)(uintptr_t)hrgnTotal;
+}
+
+BOOL32 CDECL os2_GpiQueryRegionRects(ULONG hps, ULONG hrgn, POS2_RECTL prclBound,
+                                     POS2_RGNRECT prgnrcControl, POS2_RECTL prclRect) {
+    (void)hps;
+    HRGN hRgn = (HRGN)(uintptr_t)hrgn;
+    if (!hRgn || !prgnrcControl) return 0;
+
+    DWORD bytes = GetRegionData(hRgn, 0, NULL);
+    if (bytes == 0) return 0;
+
+    RGNDATA *data = (RGNDATA *)malloc(bytes);
+    if (!data) return 0;
+    GetRegionData(hRgn, bytes, data);
+
+    if (prclBound) {
+        prclBound->xLeft   = data->rdh.rcBound.left;
+        prclBound->yBottom = data->rdh.rcBound.top;
+        prclBound->xRight  = data->rdh.rcBound.right;
+        prclBound->yTop    = data->rdh.rcBound.bottom;
+    }
+
+    ULONG total_rects = data->rdh.nCount;
+    if (!prclRect) {
+        prgnrcControl->crcReturned = total_rects;
+        free(data);
+        return 1;
+    }
+
+    RECT *win_rects = (RECT *)data->Buffer;
+    ULONG start  = (prgnrcControl->ircStart > 0) ? (prgnrcControl->ircStart - 1) : 0;
+    ULONG copied = 0;
+
+    for (ULONG i = start; i < total_rects && copied < prgnrcControl->crc; i++) {
+        prclRect[copied].xLeft   = win_rects[i].left;
+        prclRect[copied].yBottom = win_rects[i].top;
+        prclRect[copied].xRight  = win_rects[i].right;
+        prclRect[copied].yTop    = win_rects[i].bottom;
+        copied++;
+    }
+    prgnrcControl->crcReturned = copied;
+    free(data);
+    return 1;
+}
+
+BOOL32 CDECL os2_GpiDestroyRegion(ULONG hps, ULONG hrgn) {
+    (void)hps;
+    return DeleteObject((HRGN)(uintptr_t)hrgn) ? 1 : 0;
+}
+
 /* =========================================================================
  * 16-BIT NE THUNKS (CPU286_Context - Pascal Calling Convention)
  * ========================================================================= */
@@ -175,6 +247,111 @@ uint16_t CDECL os2_Gpi16CharStringAt(CPU286_Context *ctx) {
     return cpu286_ret32(ctx, (uint32_t)os2_GpiCharStringAt(hps, pptl, (LONG)lCount, psz));
 }
 
+/* GpiBox (#356) - Plot contour until pptlPoint */
+LONG CDECL os2_GpiBox(ULONG hps, LONG lControl, POS2_POINTL pptlPoint, LONG lHRound, LONG lVRound) {
+    HDC hdc = (HDC)(uintptr_t)hps;
+    POINT ptCur;
+    RECT rc;
+    (void)lHRound; (void)lVRound;
+
+    if (!hdc || !pptlPoint) return 0; /* GPI_ERROR */
+
+    if (!GetCurrentPositionEx(hdc, &ptCur)) {
+        ptCur.x = 0;
+        ptCur.y = 0;
+    }
+
+    int x2 = (int)pptlPoint->x;
+    int y2 = os2_y_to_gdi(hdc, pptlPoint->y);
+
+    rc.left   = (ptCur.x < x2) ? ptCur.x : x2;
+    rc.right  = (ptCur.x > x2) ? ptCur.x : x2;
+    rc.top    = (ptCur.y < y2) ? ptCur.y : y2;
+    rc.bottom = (ptCur.y > y2) ? ptCur.y : y2;
+
+    /* DRO_FILL = 1, DRO_OUTLINE = 2, DRO_OUTLINEFILL = 3 */
+    if (lControl == 1 || lControl == 3) {
+        COLORREF cr = GetTextColor(hdc);
+        HBRUSH hBr = CreateSolidBrush(cr);
+        FillRect(hdc, &rc, hBr);
+        DeleteObject(hBr);
+    }
+    if (lControl == 2 || lControl == 3) {
+        HBRUSH hOldBr = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        Rectangle(hdc, rc.left, rc.top, rc.right + 1, rc.bottom + 1);
+        SelectObject(hdc, hOldBr);
+    }
+
+    MoveToEx(hdc, (int)pptlPoint->x, y2, NULL);
+    return 2; /* GPI_OK */
+}
+
+/* GpiCloseSegment (#361) */
+BOOL32 CDECL os2_GpiCloseSegment(ULONG hps) {
+    (void)hps;
+    return TRUE;
+}
+
+/* GpiDeleteSegments (#377) */
+BOOL32 CDECL os2_GpiDeleteSegments(ULONG hps, LONG lFirstSegment, LONG lLastSegment) {
+    (void)hps; (void)lFirstSegment; (void)lLastSegment;
+    return TRUE;
+}
+
+/* GpiPaintRegion (#409) */
+LONG CDECL os2_GpiPaintRegion(ULONG hps, ULONG hrgn) {
+    HDC hdc = (HDC)(uintptr_t)hps;
+    HRGN hRgn = (HRGN)(uintptr_t)hrgn;
+    if (!hdc || !hRgn) return 0; /* GPI_ERROR */
+    HBRUSH hBr = CreateSolidBrush(GetTextColor(hdc));
+    FillRgn(hdc, hRgn, hBr);
+    DeleteObject(hBr);
+    return 2; /* GPI_OK */
+}
+
+/* GpiPointArc (#412) */
+LONG CDECL os2_GpiPointArc(ULONG hps, POS2_POINTL pptl2) {
+    (void)hps; (void)pptl2;
+    return 2; /* GPI_OK */
+}
+
+/* GpiGetCharDirection (#511) */
+LONG CDECL os2_GpiGetCharDirection(ULONG hps) {
+    (void)hps;
+    return 0; /* CHDIRN_DEFAULT */
+}
+
+/* GpiSetLineEnd (#528) */
+BOOL32 CDECL os2_GpiSetLineEnd(ULONG hps, LONG lLineEnd) {
+    (void)hps; (void)lLineEnd;
+    return TRUE;
+}
+
+/* GpiSetLineJoin (#529) */
+BOOL32 CDECL os2_GpiSetLineJoin(ULONG hps, LONG lLineJoin) {
+    (void)hps; (void)lLineJoin;
+    return TRUE;
+}
+
+/* GpiSetLineType (#530) */
+BOOL32 CDECL os2_GpiSetLineType(ULONG hps, LONG lLineType) {
+    (void)hps; (void)lLineType;
+    return TRUE;
+}
+
+/* GpiSetLineWidth (#531) */
+BOOL32 CDECL os2_GpiSetLineWidth(ULONG hps, LONG fxLineWidth) {
+    (void)hps; (void)fxLineWidth;
+    return TRUE;
+}
+
+/* GpiSetLineWidthGeom (#532) */
+BOOL32 CDECL os2_GpiSetLineWidthGeom(ULONG hps, LONG lLineWidth) {
+    (void)hps; (void)lLineWidth;
+    return TRUE;
+}
+
+
 /* =========================================================================
  * 32-BIT LX THUNKS (CPU386_STATE)
  * ========================================================================= */
@@ -198,4 +375,76 @@ uint32_t CDECL os2_Gpi32CharStringAt(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return (uint32_t)os2_GpiCharStringAt(args[0], (POS2_POINTL)(uintptr_t)args[1],
                                          (LONG)args[2], (const char *)(uintptr_t)args[3]);
+}
+
+uint32_t os2_Gpi32CreateRegion(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_GpiCreateRegion(args[0], (LONG)args[1], (POS2_RECTL)(uintptr_t)args[2]);
+}
+
+uint32_t os2_Gpi32QueryRegionRects(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_GpiQueryRegionRects(args[0], args[1], (POS2_RECTL)(uintptr_t)args[2],
+                                   (POS2_RGNRECT)(uintptr_t)args[3], (POS2_RECTL)(uintptr_t)args[4]);
+}
+
+uint32_t os2_Gpi32DestroyRegion(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_GpiDestroyRegion(args[0], args[1]);
+}
+
+uint32_t CDECL os2_Gpi32Box(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiBox(args[0], (LONG)args[1], (POS2_POINTL)(uintptr_t)args[2],
+                                (LONG)args[3], (LONG)args[4]);
+}
+
+uint32_t CDECL os2_Gpi32CloseSegment(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiCloseSegment(args[0]);
+}
+
+uint32_t CDECL os2_Gpi32DeleteSegments(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiDeleteSegments(args[0], (LONG)args[1], (LONG)args[2]);
+}
+
+uint32_t CDECL os2_Gpi32PaintRegion(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiPaintRegion(args[0], args[1]);
+}
+
+uint32_t CDECL os2_Gpi32PointArc(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiPointArc(args[0], (POS2_POINTL)(uintptr_t)args[1]);
+}
+
+uint32_t CDECL os2_Gpi32GetCharDirection(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiGetCharDirection(args[0]);
+}
+
+uint32_t CDECL os2_Gpi32SetLineEnd(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiSetLineEnd(args[0], (LONG)args[1]);
+}
+
+uint32_t CDECL os2_Gpi32SetLineJoin(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiSetLineJoin(args[0], (LONG)args[1]);
+}
+
+uint32_t CDECL os2_Gpi32SetLineType(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiSetLineType(args[0], (LONG)args[1]);
+}
+
+uint32_t CDECL os2_Gpi32SetLineWidth(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiSetLineWidth(args[0], (LONG)args[1]);
+}
+
+uint32_t CDECL os2_Gpi32SetLineWidthGeom(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiSetLineWidthGeom(args[0], (LONG)args[1]);
 }
