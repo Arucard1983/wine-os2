@@ -14,6 +14,7 @@
 #include "os2types.h"
 #include "wineos2_286cpu.h"
 #include "wineos2_386cpu.h"
+#include "wineos2_msgdb.h"
 
 OS2_LDT_ENTRY* virtual_ldt = NULL;
 OS2_SYSCALL32_ENTRY* virtual_syscall32 = NULL;
@@ -39,7 +40,9 @@ static BOOL msg_lookup_in_file(const char* filename, ULONG msg_id, char* out_raw
     if (!filename || !out_raw || max_out == 0) return FALSE;
 
     if (SearchPathA(NULL, filename, NULL, MAX_PATH, full_path, NULL) == 0) {
-        return FALSE;
+        if (SearchPathA("C:\\OS2\\SYSTEM;.;C:\\OS2", filename, NULL, MAX_PATH, full_path, NULL) == 0) {
+            return FALSE;
+        }
     }
 
     FILE* f = fopen(full_path, "rb");
@@ -52,14 +55,14 @@ static BOOL msg_lookup_in_file(const char* filename, ULONG msg_id, char* out_raw
     }
 
     /* Check OS/2 Message File signature: 0xFF "MKGMSG" */
-    if (hdr != 0xFF || memcmp(&hdr, "MKGMSG", 6) != 0) {
+    if (hdr[0] != 0xFF || memcmp(&hdr[1], "MKGMSG", 6) != 0) {
         fclose(f);
         return FALSE;
     }
 
-    uint16_t first_msg = *(uint16_t*)&hdr;
-    uint16_t num_msgs  = *(uint16_t*)&hdr;
-    uint8_t  is_16bit  = *hdr; /* 0 = 32-bit offsets, 1 = 16-bit offsets */
+    uint16_t num_msgs  = *(uint16_t*)&hdr[10];
+    uint16_t first_msg = *(uint16_t*)&hdr[12];
+    uint8_t  is_16bit  = hdr[14]; /* 0 = 32-bit offsets, 1 = 16-bit offsets */
 
     if (msg_id < first_msg || msg_id >= (ULONG)(first_msg + num_msgs)) {
         fclose(f);
@@ -68,15 +71,22 @@ static BOOL msg_lookup_in_file(const char* filename, ULONG msg_id, char* out_raw
 
     ULONG idx = msg_id - first_msg;
     uint32_t msg_offset = 0;
+    uint32_t next_offset = 0;
 
     if (is_16bit) {
         fseek(f, 32 + (idx * 2), SEEK_SET);
-        uint16_t off16 = 0;
+        uint16_t off16 = 0, next16 = 0;
         if (fread(&off16, 2, 1, f) != 1) { fclose(f); return FALSE; }
         msg_offset = off16;
+        if (idx + 1 < num_msgs && fread(&next16, 2, 1, f) == 1) {
+            next_offset = next16;
+        }
     } else {
         fseek(f, 32 + (idx * 4), SEEK_SET);
         if (fread(&msg_offset, 4, 1, f) != 1) { fclose(f); return FALSE; }
+        if (idx + 1 < num_msgs && fread(&next_offset, 4, 1, f) == 1) {
+            /* next_offset loaded */
+        }
     }
 
     fseek(f, msg_offset, SEEK_SET);
@@ -86,12 +96,18 @@ static BOOL msg_lookup_in_file(const char* filename, ULONG msg_id, char* out_raw
         return FALSE;
     }
 
-    /* Read message body until next entry or EOF */
-    size_t read_len = fread(out_raw, 1, max_out - 1, f);
+    size_t to_read = max_out - 1;
+    if (next_offset > msg_offset + 1) {
+        size_t exact_len = (size_t)(next_offset - (msg_offset + 1));
+        if (exact_len < to_read) to_read = exact_len;
+    }
+
+    size_t read_len = fread(out_raw, 1, to_read, f);
     out_raw[read_len] = '\0';
     fclose(f);
     return (read_len > 0);
 }
+
 
 /* Replaces %1..%9 placeholders in src_msg using pTable[0..cTable-1] */
 static ULONG msg_format_insert(const char* src_msg, ULONG src_len,
@@ -139,22 +155,29 @@ static ULONG msg_format_insert(const char* src_msg, ULONG src_len,
                                    return NO_ERROR;
                                                                  }
 
-                                                                 /* DosGetMessage (#4) */
+                                                                 /* DosTrueMessage(#6) */
                                                                  APIRET CDECL os2_DosTrueGetMessage(char** pTable, ULONG cTable, PBYTE pBuf, ULONG cbBuf,
                                                                                                 ULONG msgnumber, const char* pszFileName, PULONG pcbMsg) {
-                                                                     if (!pBuf || cbBuf == 0 || !pcbMsg) return 87;
-                                                                     if (cTable > 9) return ERROR_MR_INV_IVCOUNT;
+        if (!pBuf || cbBuf == 0 || !pcbMsg) return 87;
+        if (cTable > 9) return ERROR_MR_INV_IVCOUNT;
 
-                                                                     char raw_msg[1024] = {0};
+        char raw_msg[1024] = {0};
 
                                                                      if (!msg_lookup_in_file(pszFileName, msgnumber, raw_msg, sizeof(raw_msg))) {
-                                                                         /* Fallback formatted OS/2 system message when .MSG file is absent */
-                                                                         int pos = snprintf(raw_msg, sizeof(raw_msg), "SYS%04lu: ", msgnumber);
-                                                                         for (ULONG i = 0; i < cTable && i < 9 && pos < (int)sizeof(raw_msg) - 8; i++) {
-                                                                             pos += snprintf(raw_msg + pos, sizeof(raw_msg) - pos, "%%%lu ", i + 1);
-                                                                         }
-                                                                         snprintf(raw_msg + pos, sizeof(raw_msg) - pos, "\r\n");
-                                                                     }
+        const OS2_BUILTIN_MSG *builtin = os2_lookup_builtin_msg("SYS", msgnumber);
+        if (builtin) {
+            lstrcpynA(raw_msg, builtin->short_msg, sizeof(raw_msg));
+        } else {
+            int pos = snprintf(raw_msg, sizeof(raw_msg), "SYS%04lu: ", msgnumber);
+            ULONG max_args = (cTable > 16) ? 16 : cTable;
+            for (ULONG i = 0; i < max_args && pos < (int)sizeof(raw_msg) - 16; i++) {
+                if (pTable && pTable[i]) {
+                    pos += snprintf(raw_msg + pos, sizeof(raw_msg) - pos, "[%lu]=%s ", i + 1, pTable[i]);
+                }
+            }
+            snprintf(raw_msg + pos, sizeof(raw_msg) - pos, "\r\n");
+        }
+    }
 
                                                                      ULONG written = msg_format_insert(raw_msg, (ULONG)strlen(raw_msg), pTable, cTable, pBuf, cbBuf);
                                                                      *pcbMsg = written;
