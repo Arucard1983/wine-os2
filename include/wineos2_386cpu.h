@@ -41,6 +41,7 @@ typedef struct {
     PFN_OS2_THUNK32 wine_thunk;
 } OS2_SYSCALL32_ENTRY;
 
+
 /* Dynamic registration & lookup APIs exported by wineos2_main.c */
 uint32_t wineos2_register_syscall32(const char* mod_name, uint32_t ordinal, const char* func_name, void* thunk_ptr);
 uint32_t wineos2_get_syscall32_trampoline(const char* mod_name, uint32_t ordinal);
@@ -82,6 +83,7 @@ struct CPU386_STATE {
     bool     running;
     uint32_t exit_code;
     bool     exit_process;
+    void    *active_callback_frame;
 
     /* Prefix tracking for current instruction */
     uint8_t  seg_override;
@@ -807,190 +809,319 @@ static inline int cpu386_step(CPU386_STATE *cpu) {
             }
             return (int)cpu->exit_code;
         }
-        /* ============================================================================
-         •                           *
-         6. HYBRID EXECUTION ENGINE: VECTORED EXCEPTION HANDLER & NtContinue
-         • ============================================================================ */
-        static __declspec(thread) CPU386_STATE *tls_current_cpu386 = NULL;
-        static PVOID g_os2_veh_handle = NULL;
-        static inline void cpu386_sync_from_win_context(CPU386_STATE *cpu, const CONTEXT *ctx) {
-            cpu->eax    = ctx->Eax;
-            cpu->ecx    = ctx->Ecx;
-            cpu->edx    = ctx->Edx;
-            cpu->ebx    = ctx->Ebx;
-            cpu->esp    = ctx->Esp;
-            cpu->ebp    = ctx->Ebp;
-            cpu->esi    = ctx->Esi;
-            cpu->edi    = ctx->Edi;
-            cpu->eip    = ctx->Eip;
-            cpu->eflags = ctx->EFlags;
+
+
+
+
+/* ============================================================================
+ * 6. HYBRID EXECUTION ENGINE: VECTORED EXCEPTION HANDLER & NtContinue
+ * ============================================================================ */
+#ifdef WINEOS2_DLL_MODULE
+static inline CPU386_STATE* os2_get_current_cpu386(void) {
+    typedef CPU386_STATE* (CDECL *PFN_get_cpu)(void);
+    static PFN_get_cpu pfn_get = NULL;
+    if (!pfn_get) {
+        HMODULE hCore = GetModuleHandleA(NULL);
+        if (hCore) pfn_get = (PFN_get_cpu)GetProcAddress(hCore, "wineos2_get_current_cpu386");
+    }
+    return pfn_get ? pfn_get() : NULL;
+}
+
+static inline void os2_set_current_cpu386(CPU386_STATE *cpu) {
+    typedef void (CDECL *PFN_set_cpu)(CPU386_STATE*);
+    static PFN_set_cpu pfn_set = NULL;
+    if (!pfn_set) {
+        HMODULE hCore = GetModuleHandleA(NULL);
+        if (hCore) pfn_set = (PFN_set_cpu)GetProcAddress(hCore, "wineos2_set_current_cpu386");
+    }
+    if (pfn_set) pfn_set(cpu);
+}
+
+static inline void cpu386_ensure_veh_installed(void) {
+    typedef void (CDECL *PFN_ensure_veh)(void);
+    static PFN_ensure_veh pfn_veh = NULL;
+    if (!pfn_veh) {
+        HMODULE hCore = GetModuleHandleA(NULL);
+        if (hCore) pfn_veh = (PFN_ensure_veh)GetProcAddress(hCore, "wineos2_ensure_veh");
+    }
+    if (pfn_veh) pfn_veh();
+}
+#else
+__declspec(dllexport) CPU386_STATE* CDECL wineos2_get_current_cpu386(void);
+__declspec(dllexport) void CDECL wineos2_set_current_cpu386(CPU386_STATE *cpu);
+__declspec(dllexport) void CDECL wineos2_ensure_veh(void);
+#define os2_get_current_cpu386      wineos2_get_current_cpu386
+#define os2_set_current_cpu386      wineos2_set_current_cpu386
+#define cpu386_ensure_veh_installed wineos2_ensure_veh
+#endif
+
+#define OS2_CALLBACK_RETURN_SENTINEL 0xFFFFFFFDU
+
+typedef struct _OS2_CALLBACK_FRAME {
+    CONTEXT                     return_ctx;
+    uint32_t                    return_eax;
+    bool                        active;
+    bool                        created_temp_cpu;
+    CPU386_STATE                temp_cpu;
+    CPU386_STATE               *prev_cpu;
+    struct _OS2_CALLBACK_FRAME *prev_frame;
+} OS2_CALLBACK_FRAME;
+
+static inline void cpu386_sync_from_win_context(CPU386_STATE *cpu, const CONTEXT *ctx) {
+    cpu->eax    = ctx->Eax;
+    cpu->ecx    = ctx->Ecx;
+    cpu->edx    = ctx->Edx;
+    cpu->ebx    = ctx->Ebx;
+    cpu->esp    = ctx->Esp;
+    cpu->ebp    = ctx->Ebp;
+    cpu->esi    = ctx->Esi;
+    cpu->edi    = ctx->Edi;
+    cpu->eip    = ctx->Eip;
+    cpu->eflags = ctx->EFlags;
+}
+
+static inline void cpu386_sync_to_win_context(const CPU386_STATE *cpu, CONTEXT *ctx) {
+    ctx->Eax    = cpu->eax;
+    ctx->Ecx    = cpu->ecx;
+    ctx->Edx    = cpu->edx;
+    ctx->Ebx    = cpu->ebx;
+    ctx->Esp    = cpu->esp;
+    ctx->Ebp    = cpu->ebp;
+    ctx->Esi    = cpu->esi;
+    ctx->Edi    = cpu->edi;
+    ctx->Eip    = cpu->eip;
+    ctx->EFlags = cpu->eflags;
+    ctx->SegFs  = 0; /* Keep FS=0 in native mode to intercept TIB accesses */
+}
+
+#ifndef WINEOS2_DLL_MODULE
+/* Clean exit landing pad when a 32-bit thread returns to OS2_THREAD_EXIT_SENTINEL */
+static void os2_386_thread_cleanup_landing(void) {
+    CPU386_STATE *cpu = os2_get_current_cpu386();
+    ULONG rc = cpu ? cpu->exit_code : 0;
+    if (cpu && cpu->tib) {
+        os2_tib_destroy(cpu->tib);
+        cpu->tib = NULL;
+    }
+    os2_set_current_cpu386(NULL);
+    RtlExitUserThread(rc);
+}
+
+static LONG CALLBACK os2_386_vectored_handler(PEXCEPTION_POINTERS ExceptionInfo) {
+    CPU386_STATE *cpu = os2_get_current_cpu386();
+    if (!cpu || !cpu->running) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    PEXCEPTION_RECORD rec = ExceptionInfo->ExceptionRecord;
+    PCONTEXT ctx = ExceptionInfo->ContextRecord;
+
+    /* Restore Wine's native TEB FS selector while inside VEH / C Thunks */
+    if (cpu->host_fs != 0) {
+        ctx->SegFs = cpu->host_fs;
+    }
+
+    if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+        uint32_t fault_eip = (uint32_t)ctx->Eip;
+
+        /* CASE 1: Thread returned to OS2_THREAD_EXIT_SENTINEL (0xFFFFFFFE) */
+        if (fault_eip == OS2_THREAD_EXIT_SENTINEL) {
+            cpu386_sync_from_win_context(cpu, ctx);
+            cpu386_request_exit(cpu, EXIT_THREAD, cpu->eax);
+            ctx->SegFs = cpu->host_fs;
+            ctx->Eip   = (DWORD)(uintptr_t)os2_386_thread_cleanup_landing;
+            return EXCEPTION_CONTINUE_EXECUTION;
         }
-        static inline void cpu386_sync_to_win_context(const CPU386_STATE *cpu, CONTEXT *ctx) {
-            ctx->Eax    = cpu->eax;
-            ctx->Ecx    = cpu->ecx;
-            ctx->Edx    = cpu->edx;
-            ctx->Ebx    = cpu->ebx;
-            ctx->Esp    = cpu->esp;
-            ctx->Ebp    = cpu->ebp;
-            ctx->Esi    = cpu->esi;
-            ctx->Edi    = cpu->edi;
-            ctx->Eip    = cpu->eip;
-            ctx->EFlags = cpu->eflags;
-            ctx->SegFs  = 0; /* Keep FS=0 in native mode to intercept TIB accesses */
-        }
-        /* Clean exit landing pad when a 32-bit thread returns to OS2_THREAD_EXIT_SENTINEL */
-        static void os2_386_thread_cleanup_landing(void) {
-            CPU386_STATE *cpu = tls_current_cpu386;
-            ULONG rc = cpu ? cpu->exit_code : 0;
-            if (cpu && cpu->tib) {
-                os2_tib_destroy(cpu->tib);
-                cpu->tib = NULL;
-            }
-            RtlExitUserThread(rc);
-        }
-        static LONG CALLBACK os2_386_vectored_handler(PEXCEPTION_POINTERS ExceptionInfo) {
-            CPU386_STATE *cpu = tls_current_cpu386;
-            if (!cpu || !cpu->running) {
-                return EXCEPTION_CONTINUE_SEARCH;
-            }
-            PEXCEPTION_RECORD rec = ExceptionInfo->ExceptionRecord;
-            PCONTEXT ctx = ExceptionInfo->ContextRecord;
-            /* Restore Wine's native TEB FS selector while inside VEH / C Thunks */
-            if (cpu->host_fs != 0) {
-                ctx->SegFs = cpu->host_fs;
-            }
-            if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
-                uint32_t fault_eip = (uint32_t)ctx->Eip;
-                /* CASE 1: Thread returned to OS2_THREAD_EXIT_SENTINEL (0xFFFFFFFE) */
-                if (fault_eip == OS2_THREAD_EXIT_SENTINEL) {
-                    cpu386_sync_from_win_context(cpu, ctx);
-                    cpu386_request_exit(cpu, EXIT_THREAD, cpu->eax);
-                    ctx->SegFs = cpu->host_fs;
-                    ctx->Eip   = (DWORD)(uintptr_t)os2_386_thread_cleanup_landing;
-                    return EXCEPTION_CONTINUE_EXECUTION;
-                }
-                /* CASE 2: OS/2 32-bit API Trampoline Call (0xF0xxxxxx) */
-                if ((fault_eip & OS2_TRAMPOLINE_MASK) == OS2_TRAMPOLINE_BASE) {
-                    cpu386_sync_from_win_context(cpu, ctx);
-                    uint32_t idx = fault_eip & OS2_TRAMPOLINE_INDEX_MASK;
-                    uint32_t ret_eip = cpu386_pop32(cpu);
-                    if (idx > 0 && idx < SYSCALL32_MAX_ENTRIES && virtual_syscall32[idx].present) {
-                        OS2_SYSCALL32_ENTRY* entry = &virtual_syscall32[idx];
-                        if (entry->wine_thunk) {
-                            printf("[HYBRID: API TRACE] Calling Syscall32: %s #%u (%s)\n",
-                                    entry->mod_name, entry->ordinal, entry->func_name);
-                            fflush(stdout);
-                            cpu->eax = entry->wine_thunk(cpu);
-                        } else {
-                            fprintf(stderr, "[ERROR: HYBRID] Unimplemented Syscall32: %s #%u (%s)\n",
-                                    entry->mod_name, entry->ordinal, entry->func_name);
-                            cpu->eax = 1; /* ERROR_INVALID_FUNCTION */
-                        }
-                    } else {
-                        fprintf(stderr, "[HYBRID] Invalid Trampoline Index: 0x%08X\n", fault_eip);
-                        cpu->eax = 1;
-                    }
-                    /* Check if thunk triggered DosExit */
-                    if (!cpu->running) {
-                        if (cpu->tib) {
-                            os2_tib_destroy(cpu->tib);
-                            cpu->tib = NULL;
-                        }
-                        if (cpu->exit_process) {
-                            NtTerminateProcess(GetCurrentProcess(), (NTSTATUS)cpu->exit_code);
-                        }
-                        RtlExitUserThread((ULONG)cpu->exit_code);
-                    }
-                    cpu->eip = ret_eip;
-                    cpu386_sync_to_win_context(cpu, ctx);
-                    return EXCEPTION_CONTINUE_EXECUTION;
-                }
-                /* CASE 3: Instruction with FS: prefix (0x64) -> Emulate single instruction against OS2_TIB */
-                uint8_t *code = (uint8_t *)(uintptr_t)fault_eip;
-                bool has_fs_prefix = false;
-                for (int i = 0; i < 4; i++) {
-                    if (code[i] == 0x64) { has_fs_prefix = true; break; }
-                    if (code[i] != 0x65 && code[i] != 0x66 && code[i] != 0x67) break;
-                }
-                if (has_fs_prefix) {
-                    cpu386_sync_from_win_context(cpu, ctx);
-                    if (cpu386_step(cpu) == 0) {
-                        cpu386_sync_to_win_context(cpu, ctx);
-                        return EXCEPTION_CONTINUE_EXECUTION;
-                    }
-                    /* Debugging*/
-                    fprintf(stderr, "[CPU386 FS: UNHANDLED] EIP=0x%08X Bytes: %02X %02X %02X %02X\n",
-                            fault_eip, code[0], code[1], code[2], code[3]);
-                    /* End debugging*/
-                }
-            }
-            /* CASE 4: Privileged Instructions (IN, OUT, CLI, STI, etc.) */
-            if (rec->ExceptionCode == EXCEPTION_PRIV_INSTRUCTION) {
-                cpu386_sync_from_win_context(cpu, ctx);
-                if (cpu386_step(cpu) == 0) {
-                    cpu386_sync_to_win_context(cpu, ctx);
-                    return EXCEPTION_CONTINUE_EXECUTION;
-                }
-            }
-            /* Debugging search */
-            if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
-                uint8_t *b = (uint8_t *)(uintptr_t)rec->ExceptionAddress;
-                fprintf(stderr, "[VEH UNHANDLED] EIP=0x%08X | FaultAddr=0x%08X (%s) | Bytes: %02X %02X %02X %02X %02X %02X\n",
-                        (uint32_t)(uintptr_t)rec->ExceptionAddress,
-                        (uint32_t)rec->ExceptionInformation[1],
-                        rec->ExceptionInformation[0] == 0 ? "READ" : (rec->ExceptionInformation[0] == 1 ? "WRITE" : "EXEC"),
-                        b[0], b[1], b[2], b[3], b[4], b[5]);
-                fflush(stderr);
+
+        /* CASE 1B: Guest callback returned to OS2_CALLBACK_RETURN_SENTINEL (0xFFFFFFFD) */
+        if (fault_eip == OS2_CALLBACK_RETURN_SENTINEL) {
+            OS2_CALLBACK_FRAME *cb = (OS2_CALLBACK_FRAME *)cpu->active_callback_frame;
+            if (cb && cb->active) {
+                cb->return_eax = (uint32_t)ctx->Eax;
+                cb->active     = false;
+                NtContinue(&cb->return_ctx, FALSE);
             }
             return EXCEPTION_CONTINUE_SEARCH;
         }
-        static inline void cpu386_ensure_veh_installed(void) {
-            if (!g_os2_veh_handle) {
-                g_os2_veh_handle = RtlAddVectoredExceptionHandler(1, os2_386_vectored_handler);
+
+        /* CASE 2: OS/2 32-bit API Trampoline Call (0xF0xxxxxx) */
+        if ((fault_eip & OS2_TRAMPOLINE_MASK) == OS2_TRAMPOLINE_BASE) {
+            cpu386_sync_from_win_context(cpu, ctx);
+            uint32_t idx = fault_eip & OS2_TRAMPOLINE_INDEX_MASK;
+            uint32_t ret_eip = cpu386_pop32(cpu);
+            if (idx > 0 && idx < SYSCALL32_MAX_ENTRIES && virtual_syscall32[idx].present) {
+                OS2_SYSCALL32_ENTRY* entry = &virtual_syscall32[idx];
+                if (entry->wine_thunk) {
+                    printf("[HYBRID: API TRACE] Calling Syscall32: %s #%u (%s)\n",
+                            entry->mod_name, entry->ordinal, entry->func_name);
+                    fflush(stdout);
+                    cpu->eax = entry->wine_thunk(cpu);
+                } else {
+                    fprintf(stderr, "[ERROR: HYBRID] Unimplemented Syscall32: %s #%u (%s)\n",
+                            entry->mod_name, entry->ordinal, entry->func_name);
+                    cpu->eax = 1; /* ERROR_INVALID_FUNCTION */
+                }
+            } else {
+                fprintf(stderr, "[HYBRID] Invalid Trampoline Index: 0x%08X\n", fault_eip);
+                cpu->eax = 1;
             }
+            /* Check if thunk triggered DosExit */
+            if (!cpu->running) {
+                if (cpu->tib) {
+                    os2_tib_destroy(cpu->tib);
+                    cpu->tib = NULL;
+                }
+                os2_set_current_cpu386(NULL);
+                if (cpu->exit_process) {
+                    NtTerminateProcess(GetCurrentProcess(), (NTSTATUS)cpu->exit_code);
+                }
+                RtlExitUserThread((ULONG)cpu->exit_code);
+            }
+            cpu->eip = ret_eip;
+            cpu386_sync_to_win_context(cpu, ctx);
+            return EXCEPTION_CONTINUE_EXECUTION;
         }
-        /* Enters native x86 execution cleanly via NtContinue (zero inline assembly) */
-        static inline void cpu386_enter_native(CPU386_STATE *cpu) {
-            CONTEXT ctx;
-            memset(&ctx, 0, sizeof(ctx));
-            ctx.ContextFlags = CONTEXT_FULL | CONTEXT_SEGMENTS;
-            /* Capture valid Wine/Win32 segment selectors (CS, DS, ES, SS, host FS) */
-            RtlCaptureContext(&ctx);
-            cpu->host_fs = (uint16_t)ctx.SegFs;
-            /* Load OS/2 32-bit registers and zero FS to trap TIB accesses */
-            cpu386_sync_to_win_context(cpu, &ctx);
-            ctx.SegFs = 0;
-            /* Atomically transfer execution to cpu->eip */
-            NtContinue(&ctx, FALSE);
+
+        /* CASE 3: Instruction with FS: prefix (0x64) -> Emulate single instruction against OS2_TIB */
+        uint8_t *code = (uint8_t *)(uintptr_t)fault_eip;
+        bool has_fs_prefix = false;
+        for (int i = 0; i < 4; i++) {
+            if (code[i] == 0x64) { has_fs_prefix = true; break; }
+            if (code[i] != 0x65 && code[i] != 0x66 && code[i] != 0x67) break;
         }
+        if (has_fs_prefix) {
+            cpu386_sync_from_win_context(cpu, ctx);
+            if (cpu386_step(cpu) == 0) {
+                cpu386_sync_to_win_context(cpu, ctx);
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+            fprintf(stderr, "[CPU386 FS: UNHANDLED] EIP=0x%08X Bytes: %02X %02X %02X %02X\n",
+                    fault_eip, code[0], code[1], code[2], code[3]);
+        }
+    }
+
+    /* CASE 4: Privileged Instructions (IN, OUT, CLI, STI, etc.) */
+    if (rec->ExceptionCode == EXCEPTION_PRIV_INSTRUCTION) {
+        cpu386_sync_from_win_context(cpu, ctx);
+        if (cpu386_step(cpu) == 0) {
+            cpu386_sync_to_win_context(cpu, ctx);
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+    }
+
+    if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+        uint8_t *b = (uint8_t *)(uintptr_t)rec->ExceptionAddress;
+        fprintf(stderr, "[VEH UNHANDLED] EIP=0x%08X | FaultAddr=0x%08X (%s) | Bytes: %02X %02X %02X %02X %02X %02X\n",
+                (uint32_t)(uintptr_t)rec->ExceptionAddress,
+                (uint32_t)rec->ExceptionInformation[1],
+                rec->ExceptionInformation[0] == 0 ? "READ" : (rec->ExceptionInformation[0] == 1 ? "WRITE" : "EXEC"),
+                b[0], b[1], b[2], b[3], b[4], b[5]);
+        fflush(stderr);
+    }
+    
+        if (rec->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) {
+        fprintf(stderr, "[VEH OTHER EXCEPTION] Code=0x%08lX EIP=0x%08X\n",
+                (unsigned long)rec->ExceptionCode, (uint32_t)(uintptr_t)rec->ExceptionAddress);
+        fflush(stderr);
+    }
+
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif /* !WINEOS2_DLL_MODULE */
+
+/* Enters native x86 execution cleanly via NtContinue (zero inline assembly) */
+static inline void cpu386_enter_native(CPU386_STATE *cpu) {
+    CONTEXT ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.ContextFlags = CONTEXT_FULL | CONTEXT_SEGMENTS | CONTEXT_FLOATING_POINT;
+    RtlCaptureContext(&ctx);
+    cpu->host_fs = (uint16_t)ctx.SegFs;
+    cpu386_sync_to_win_context(cpu, &ctx);
+    ctx.SegFs = 0;
+    NtContinue(&ctx, FALSE);
+}
+
+/*
+ * Call a 386 OS/2 function (_System / CDECL, until 4 args) fro native Wine C.
+ * 100% NTAPI (RtlCaptureContext + NtContinue): Zero inline assembly (WoW64-safe).
+ */
+static inline uint32_t os2_386_call_guest(void *guest_fn, int argc,
+                                          uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+    if (!guest_fn) return 0;
+
+    cpu386_ensure_veh_installed();
+
+    OS2_CALLBACK_FRAME frame;
+    memset(&frame, 0, sizeof(frame));
+    frame.return_ctx.ContextFlags = CONTEXT_FULL | CONTEXT_SEGMENTS | CONTEXT_FLOATING_POINT;
+    frame.active   = true;
+    frame.prev_cpu = os2_get_current_cpu386();
+
+    RtlCaptureContext(&frame.return_ctx);
+
+    if (!frame.active) {
+        CPU386_STATE *cur = os2_get_current_cpu386();
+        if (cur) cur->active_callback_frame = frame.prev_frame;
+        if (frame.created_temp_cpu) {
+            if (frame.temp_cpu.tib) {
+                os2_tib_destroy(frame.temp_cpu.tib);
+                frame.temp_cpu.tib = NULL;
+            }
+           os2_set_current_cpu386(frame.prev_cpu);
+}
+return frame.return_eax;
+}
+CPU386_STATE *cpu = os2_get_current_cpu386();
+if (!cpu) {
+NT_TIB *win_tib = (NT_TIB *)NtCurrentTeb();
+uint32_t sp_now = (uint32_t)frame.return_ctx.Esp;
+uint32_t sp_limit = (win_tib && win_tib->StackLimit)
+? (uint32_t)(uintptr_t)win_tib->StackLimit
+: (sp_now > 0x10000 ? sp_now - 0x10000 : 0x1000);
+frame.temp_cpu.tib     = os2_tib_create((TID)GetCurrentThreadId(), sp_now, sp_limit);
+frame.temp_cpu.fs_base = (uint32_t)(uintptr_t)frame.temp_cpu.tib;
+frame.temp_cpu.running = true;
+frame.created_temp_cpu = true;
+os2_set_current_cpu386(&frame.temp_cpu);
+cpu = &frame.temp_cpu;
+}
+frame.prev_frame = (OS2_CALLBACK_FRAME *)cpu->active_callback_frame;
+cpu->active_callback_frame = &frame;
+cpu->host_fs = (uint16_t)frame.return_ctx.SegFs;
+CONTEXT guest_ctx = frame.return_ctx;
+uint32_t *sp = (uint32_t *)((uintptr_t)guest_ctx.Esp & ~0x3U);
+if (argc >= 4) *(--sp) = a3;
+if (argc >= 3) *(--sp) = a2;
+if (argc >= 2) *(--sp) = a1;
+if (argc >= 1) *(--sp) = a0;
+*(--sp) = OS2_CALLBACK_RETURN_SENTINEL;
+guest_ctx.Esp   = (DWORD)(uintptr_t)sp;
+guest_ctx.Eip   = (DWORD)(uintptr_t)guest_fn;
+guest_ctx.SegFs = 0;
+NtContinue(&guest_ctx, FALSE);
+return 0;
+}
+
+
         /* ============================================================================
          •                           *
          7. NTAPI THREAD LAUNCHER (Used by Loader Main Thread)
          • ============================================================================ */
 
         static void WINAPI os2_386_thread_proc(void *lpParam) {
-            cpu386_ensure_veh_installed();
-            OS2_THREAD_START_CTX *ctx_in = (OS2_THREAD_START_CTX *)lpParam;
-            OS2_THREAD_START_CTX local_ctx = *ctx_in;
-            free(ctx_in);
-
-            CPU386_STATE cpu;
-            cpu386_init_thread_context(&cpu, &local_ctx);
-
-            /* Update stack limits on TEB using NtCurrentTeb() (pure NTAPI) */
-            NT_TIB *win_tib = (NT_TIB *)NtCurrentTeb();
-            if (win_tib && cpu.tib) {
-                win_tib->ExceptionList = (struct _EXCEPTION_REGISTRATION_RECORD *)(uintptr_t)0xFFFFFFFFU;
-                win_tib->StackBase     = (PVOID)(uintptr_t)((cpu.tib->tib_pstacklimit + 0xFFFU) & ~0xFFFU); /* Topo */
-                win_tib->StackLimit    = (PVOID)(uintptr_t)(cpu.tib->tib_pstack & ~0xFFFU);              /* Fundo */
+           cpu386_ensure_veh_installed();
+           OS2_THREAD_START_CTX *ctx_in = (OS2_THREAD_START_CTX *)lpParam;
+           OS2_THREAD_START_CTX local_ctx = *ctx_in;
+            free(ctx_in);CPU386_STATE cpu;
+             cpu386_init_thread_context(&cpu, &local_ctx);NT_TIB *win_tib = (NT_TIB *)NtCurrentTeb();
+             if (win_tib && cpu.tib) {
+              win_tib->ExceptionList = (struct _EXCEPTION_REGISTRATION_RECORD *)(uintptr_t)0xFFFFFFFFU;
+              win_tib->StackBase     = (PVOID)(uintptr_t)((cpu.tib->tib_pstacklimit + 0xFFFU) & ~0xFFFU);
+               win_tib->StackLimit    = (PVOID)(uintptr_t)(cpu.tib->tib_pstack & ~0xFFFU);
+               }os2_set_current_cpu386(&cpu);
+             cpu386_enter_native(&cpu);os2_set_current_cpu386(NULL);
+             os2_tib_destroy(cpu.tib);
+             RtlExitUserThread(0);
             }
-
-            tls_current_cpu386 = &cpu;
-            cpu386_enter_native(&cpu);
-
-            os2_tib_destroy(cpu.tib);
-            RtlExitUserThread(0);
-        }
 
 
         static inline HANDLE os2_create_thread_386(const OS2_THREAD_START_CTX *ctx, DWORD *out_tid) {
