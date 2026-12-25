@@ -281,6 +281,31 @@ BOOL32 CDECL os2_PrfQueryProfileSize(ULONG hini, const char *pszApp, const char 
         return FALSE;
 }
 
+
+/* PrfQueryProfileInt (#114) */
+LONG CDECL os2_PrfQueryProfileInt(ULONG hini, const char *pszApp, const char *pszKey, LONG sDefault) {
+    char buf[64];
+    char def_str[32];
+    if (!pszApp || !pszKey) return sDefault;
+    snprintf(def_str, sizeof(def_str), "%ld", sDefault);
+    os2_PrfQueryProfileString(hini, pszApp, pszKey, def_str, buf, sizeof(buf));
+    return (LONG)strtol(buf, NULL, 10);
+}
+
+/* WinStartApp (#119) */
+ULONG CDECL os2_WinStartApp(ULONG hwndNotify, PVOID pDetails, const char *pszParams,
+                            PVOID Reserved, ULONG fbOptions) {
+    (void)hwndNotify; (void)pDetails; (void)pszParams; (void)Reserved; (void)fbOptions;
+    return 0x00004001U; /* Dummy HAPP */
+}
+
+/* WinAddSwitchEntry (#120) */
+ULONG CDECL os2_WinAddSwitchEntry(PVOID pswctl) {
+    (void)pswctl;
+    return 0x00002001U; /* Dummy HSWITCH */
+}
+
+
 /* =========================================================================
  * 32-BIT LX THUNKS (CPU386_STATE)
  * ========================================================================= */
@@ -349,6 +374,34 @@ uint32_t CDECL os2_Prf32QueryProfileSize(CPU386_STATE *cpu) {
                                              (PULONG)(uintptr_t)args[3]
     );
 }
+
+uint32_t CDECL os2_Prf32QueryProfileInt(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_PrfQueryProfileInt(
+        args[0],
+        (const char *)(uintptr_t)args[1],
+        (const char *)(uintptr_t)args[2],
+        (LONG)args[3]
+    );
+}
+
+uint32_t CDECL os2_Win32StartApp(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinStartApp(
+        args[0],
+        (PVOID)(uintptr_t)args[1],
+        (const char *)(uintptr_t)args[2],
+        (PVOID)(uintptr_t)args[3],
+        args[4]
+    );
+}
+
+uint32_t CDECL os2_Win32AddSwitchEntry(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinAddSwitchEntry((PVOID)(uintptr_t)args[0]);
+}
+
+
 
 /* =========================================================================
  * 16-BIT NE THUNKS (CPU286_Context - Pascal Calling Convention)

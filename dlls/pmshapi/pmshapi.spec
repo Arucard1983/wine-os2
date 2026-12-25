@@ -4,13 +4,16 @@
 # =========================================================================
 # MASTER OS/2 NATIVE CORE FUNCTIONS (Official OS/2 32-bit Ordinals)
 # =========================================================================
+101 cdecl PrfQueryProfileSize(long ptr ptr ptr) os2_PrfQueryProfileSize
+102 cdecl PrfOpenProfile(long ptr) os2_PrfOpenProfile
+103 cdecl PrfCloseProfile(long) os2_PrfCloseProfile
+114 cdecl PrfQueryProfileInt(long ptr ptr long) os2_PrfQueryProfileInt
 115 cdecl PrfQueryProfileString(long ptr ptr ptr ptr long) os2_PrfQueryProfileString
 116 cdecl PrfWriteProfileString(long ptr ptr ptr) os2_PrfWriteProfileString
 117 cdecl PrfQueryProfileData(long ptr ptr ptr ptr) os2_PrfQueryProfileData
 118 cdecl PrfWriteProfileData(long ptr ptr ptr long) os2_PrfWriteProfileData
-102 cdecl PrfCloseProfile(long) os2_PrfCloseProfile
-114 cdecl PrfOpenProfile(long ptr) os2_PrfOpenProfile
-119 cdecl PrfQueryProfileSize(long ptr ptr ptr) os2_PrfQueryProfileSize
+119 cdecl WinStartApp(long ptr ptr ptr long) os2_WinStartApp
+120 cdecl WinAddSwitchEntry(ptr) os2_WinAddSwitchEntry
 
 # =========================================================================
 # 16-BIT NATIVE OS/2 THUNKS (NE Subsystem - Offset 10000)
@@ -26,10 +29,13 @@
 # =========================================================================
 # 32-BIT NATIVE OS/2 THUNKS (LX Subsystem - Offset 20000)
 # =========================================================================
+20101 cdecl Prf32QueryProfileSize(ptr) os2_Prf32QueryProfileSize
+20102 cdecl Prf32OpenProfile(ptr) os2_Prf32OpenProfile
+20103 cdecl Prf32CloseProfile(ptr) os2_Prf32CloseProfile
+20114 cdecl Prf32QueryProfileInt(ptr) os2_Prf32QueryProfileInt
 20115 cdecl Prf32QueryProfileString(ptr) os2_Prf32QueryProfileString
 20116 cdecl Prf32WriteProfileString(ptr) os2_Prf32WriteProfileString
 20117 cdecl Prf32QueryProfileData(ptr) os2_Prf32QueryProfileData
 20118 cdecl Prf32WriteProfileData(ptr) os2_Prf32WriteProfileData
-20102 cdecl Prf32CloseProfile(ptr) os2_Prf32CloseProfile
-20114 cdecl Prf32OpenProfile(ptr) os2_Prf32OpenProfile
-20119 cdecl Prf32QueryProfileSize(ptr) os2_Prf32QueryProfileSize
+20119 cdecl Win32StartApp(ptr) os2_WinStartApp
+20120 cdecl Win32AddSwitchEntry(ptr) os2_Win32AddSwitchEntry

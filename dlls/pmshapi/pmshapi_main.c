@@ -35,6 +35,9 @@ extern uint32_t CDECL os2_Prf32WriteProfileData(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Prf32QueryProfileSize(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Prf32CloseProfile(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Prf32OpenProfile(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Prf32QueryProfileInt(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Win32StartApp(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Win32AddSwitchEntry(CPU386_STATE *cpu);
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
@@ -70,14 +73,16 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("PMSHAPI", 32, "PRFOPENPROFILE",      8,  os2_Prf16OpenProfile);
         pfnRegister("PMSHAPI", 36, "PRFQUERYPROFILESIZE", 16, os2_Prf16QueryProfileSize);
 
-        pfnRegister32("PMSHAPI", 102, "PRFCLOSEPROFILE",     os2_Prf32CloseProfile);
-        pfnRegister32("PMSHAPI", 114, "PRFOPENPROFILE",      os2_Prf32OpenProfile);
-        pfnRegister32("PMSHAPI", 119, "PRFQUERYPROFILESIZE", os2_Prf32QueryProfileSize);
-
+        pfnRegister32("PMSHAPI", 101, "PRFQUERYPROFILESIZE", os2_Prf32QueryProfileSize);
+        pfnRegister32("PMSHAPI", 102, "PRFOPENPROFILE",        os2_Prf32OpenProfile);
+        pfnRegister32("PMSHAPI", 103, "PRFCLOSEPROFILE",       os2_Prf32CloseProfile);
+        pfnRegister32("PMSHAPI", 114, "PRFQUERYPROFILEINT",    os2_Prf32QueryProfileInt);
         pfnRegister32("PMSHAPI", 115, "PRFQUERYPROFILESTRING", os2_Prf32QueryProfileString);
         pfnRegister32("PMSHAPI", 116, "PRFWRITEPROFILESTRING", os2_Prf32WriteProfileString);
         pfnRegister32("PMSHAPI", 117, "PRFQUERYPROFILEDATA",   os2_Prf32QueryProfileData);
         pfnRegister32("PMSHAPI", 118, "PRFWRITEPROFILEDATA",   os2_Prf32WriteProfileData);
+        pfnRegister32("PMSHAPI", 119, "WINSTARTAPP",           os2_Win32StartApp);
+        pfnRegister32("PMSHAPI", 120, "WINADDSWITCHENTRY",     os2_Win32AddSwitchEntry);
 
         printf("[PmShApi] Autonomous 32-bit PMSHAPI registration completed.\n");
         fflush(stdout);
