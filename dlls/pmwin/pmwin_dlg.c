@@ -76,6 +76,19 @@ static const char *map_os2_atom_to_win32(uint16_t atom) {
     }
 }
 
+static BOOL check_and_dispatch_help_msg(ULONG hwnd, ULONG msg, ULONG mp1) {
+    if (hwnd == 0x00001001U && msg >= 0x0220 && msg <= 0x023F) {
+        HMODULE hHelp = GetModuleHandleA("helpmgr.dll");
+        if (hHelp) {
+            typedef void (CDECL *PFN_launch)(ULONG);
+            PFN_launch pfn = (PFN_launch)GetProcAddress(hHelp, "helpmgr_launch_viewer");
+            if (pfn) pfn(mp1);
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static const char *map_os2_ctrl_class(const uint8_t *base, const OS2_DLGTITEM *it) {
     if (it->cchClassName == 0) {
         /* On OS/2 LX DLGTITEM, cchClassName == 0 means offClassName contain the atom (ex: 0xFFFF0003 ou 0x0003) */
@@ -414,6 +427,7 @@ BOOL32 CDECL os2_WinSetFocus(ULONG hwndDesktop, ULONG hwndSetFocus) {
 
 /* Win32SendMsg (#920) */
 ULONG CDECL os2_WinSendMsg(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
+    if (check_and_dispatch_help_msg(hwnd, msg, mp1)) return 0;
     if (!hwnd) return 0;
     return (ULONG)SendMessageA((HWND)(uintptr_t)hwnd, (UINT)translate_os2_msg_to_win32(msg),
                                (WPARAM)mp1, (LPARAM)mp2);
@@ -421,6 +435,7 @@ ULONG CDECL os2_WinSendMsg(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
 
 /* Win32PostMsg (#919) */
 BOOL32 CDECL os2_WinPostMsg(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
+    if (check_and_dispatch_help_msg(hwnd, msg, mp1)) return TRUE;
     if (!hwnd) return FALSE;
     return PostMessageA((HWND)(uintptr_t)hwnd, (UINT)msg,
                         (WPARAM)mp1, (LPARAM)mp2) ? TRUE : FALSE;
