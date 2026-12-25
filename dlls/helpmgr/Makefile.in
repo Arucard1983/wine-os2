@@ -1,1 +1,12 @@
-a
+MODULE    = helpmgr.dll
+IMPORTLIB = helpmgr
+
+IMPORTS   = user32 gdi32 ntdll
+
+ENABLE_ARCHS = i386
+
+C_SRCS = \
+	helpmgr_main.c
+
+SOURCES = \
+	helpmgr_main.c
