@@ -24,7 +24,7 @@ Apart of 286 and 386 emulators, the most important component apart of wineos2.ex
 - MILESTONE 3: Core Console API (realworld subset almost completed)
 Then several system dlls like NLS, VIOCALLS, MOUCALLS, KBDCALLS for Core console API was made with Win32 API. This includes a CP/M emulator for OS/2 1.1, or Fortran 77 code.
 
-- MILESTONE 4: Presentation Manager (Early Implementation Done)
+- MILESTONE 4: Presentation Manager (In Progress)
 Finally, just during Wine 12.0-RC, was possible to preview Presentation Manager using GDI32, USER32, KERNEL32 and other potential dlls from Wine itself. The original vision to OS/2 programs running as normal Linux Desktop program (under Wine metrics) was proven to be feasible. However only some real simple Hobbes Archive programs started to run. Errors and crashes will happen.
 
 To avoid the chaotic 16-bit and 32-bit API mixing, and the limitations of real GDT/LDT manipulation to run 16-bits code on modern CPU, an optimized 286 Ring 3 emulator with callgates thunks will run the 16-bit code and forward to master API functions. With this setup, 16-bit programs can multitask using native NTAPI threads and semaphores and an instance of 286 emulator for each thread, and have their own LDT in software with 8192 selectors. Each selector can be assigned to a 64 kb block of RAM, or a callgate to an ordinal of a system DLL. However, due to this scheme, it is highly unlikely that a single 16-bit could handle up to 512 MB of RAM. Nevertheless the first 16 selectors are softblocked to be used by Real Mode RAM areas, that in this subsystem is just a set of read-only array blocks with zeroes.  
@@ -78,6 +78,8 @@ If ensure a clean build, run inside the source tree
 git add include/os2types.h
 git add include/wineos2_386cpu.h 
 git add include/wineos2_286cpu.h
+git add include/wineos2_sys3175.h
+git add include/wineos2_msgdb.h
 git add dlls/doscalls
 git add dlls/kbdcalls
 git add dlls/moucalls
@@ -106,6 +108,8 @@ git add programs/rxqueue
 git add programs/rxstack 
 git add programs/pmshell
 git add programs/wineos2
+git add programs/os2help
+git add programs/os2view
 ```
 
 
@@ -226,8 +230,12 @@ a bug.
 
 ## RUNNING OS/2 PROGRAMS
 
-Before starting, export the WINEPREFIX as ~/.wine-os2, then run wine cmd to create the prefix.
-Finally run...
+You need currently to create the prefix, exit and run a patcher script to complete the configuration.
+First, run on your Terminal:
+```
+WINEPREFIX=~/.wine-os2 /opt/wine-os2/bin/wine cmd
+```
+Once completed, type exit to close and then...
 ```
 bash ./os2-setup.sh
 ```
