@@ -20,6 +20,7 @@
 773  cdecl WinIsWindowEnabled(long) os2_WinIsWindowEnabled
 775  cdecl WinIsWindowVisible(long) os2_WinIsWindowVisible
 776  cdecl WinLoadAccelTable(long long long) os2_WinLoadAccelTable
+778  cdecl WinLoadMenu(long long long) os2_WinLoadMenu
 780  cdecl WinLoadPointer(long long long) os2_WinLoadPointer
 781  cdecl WinLoadString(long long long long ptr) os2_WinLoadString
 788  cdecl WinMapWindowPoints(long long ptr long) os2_WinMapWindowPoints
@@ -119,6 +120,7 @@
 10125 cdecl Win16DlgBox(ptr) os2_Win16DlgBox
 10126 cdecl Win16DismissDlg(ptr) os2_Win16DismissDlg
 10127 cdecl Win16SendDlgItemMsg(ptr) os2_Win16SendDlgItemMsg
+10136 cdecl Win16LoadMenu(ptr) os2_Win16LoadMenu
 10139 cdecl Win16MessageBox(ptr) os2_Win16MessageBox
 10140 cdecl Win16CreateStdWindow(ptr) os2_Win16CreateStdWindow
 10143 cdecl Win16CalcFrameRect(ptr) os2_Win16CalcFrameRect
@@ -153,6 +155,7 @@
 20773 cdecl Win32IsWindowEnabled(ptr) os2_Win32IsWindowEnabled
 20775 cdecl Win32IsWindowVisible(ptr) os2_Win32IsWindowVisible
 20776 cdecl Win32LoadAccelTable(ptr) os2_Win32LoadAccelTable
+20778 cdecl Win32LoadMenu(ptr) os2_Win32LoadMenu
 20780 cdecl Win32LoadPointer(ptr) os2_Win32LoadPointer
 20781 cdecl Win32LoadString(ptr) os2_Win32LoadString
 20788 cdecl Win32MapWindowPoints(ptr) os2_Win32MapWindowPoints

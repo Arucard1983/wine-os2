@@ -162,6 +162,8 @@ extern uint32_t CDECL os2_Win32GetKeyState(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Win32QueryCapture(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Win32QueryWindowText(CPU386_STATE *cpu);
 
+extern uint32_t CDECL os2_Win32LoadMenu(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Win16LoadMenu(CPU286_Context *ctx);
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
@@ -251,6 +253,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("PMWIN", 92,  "WINSETPOINTER",         8,  os2_Win16SetPointer);
         pfnRegister("PMWIN", 125, "WINDLGBOX",             20, os2_Win16DlgBox);
         pfnRegister("PMWIN", 126, "WINDISMISSDLG",         6,  os2_Win16DismissDlg);
+        pfnRegister("PMWIN", 136, "WINLOADMENU",           8, os2_Win16LoadMenu);
         pfnRegister("PMWIN", 140, "WINCREATESTDWINDOW",    34, os2_Win16CreateStdWindow);
         pfnRegister("PMWIN", 173, "WINFILLRECT",           12, os2_Win16FillRect);
         pfnRegister("PMWIN", 177, "WINDRAWPOINTER",        14, os2_Win16DrawPointer);
@@ -345,6 +348,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("PMWIN", 841, "WINQUERYWINDOWTEXT",  os2_Win32QueryWindowText);
         pfnRegister32("PMWIN", 852, "WINSETCAPTURE",       os2_Win32SetCapture);
         pfnRegister32("PMWIN", 796, "WINPROCESSDLG",       os2_Win32ProcessDlg);
+        pfnRegister32("PMWIN", 778, "WINLOADMENU",         os2_Win32LoadMenu);
 
 
         printf("[PmWin] Autonomous 32-bit PMWIN registration completed.\n");

@@ -119,6 +119,7 @@ static COLORREF map_os2_color_to_win32(LONG lColor) {
 
 typedef ULONG (CDECL *PFN_OS2_WP)(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 extern void ensure_pm_frame_class(void);
+extern HMENU pmwin_build_hmenu_from_resource(ULONG hmod, ULONG idMenu);
 
 /* Core: WinRegisterClass (32-bit & 16-bit internal) */
 BOOL32 CDECL os2_WinRegisterClass(ULONG hab, const char *pszClassName, PVOID pfnWndProc,
@@ -189,6 +190,18 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
     HWND hwnd;
 
     ensure_pm_frame_class();
+
+    if (idResources != 0) {
+        ULONG fcf = pflCreateFlags ? *pflCreateFlags : 0x0004U;
+        if (fcf & 0x0004U) {
+            HMENU hMenu = pmwin_build_hmenu_from_resource(hmod, idResources);
+            if (hMenu) {
+                SetMenu(hwnd, hMenu);
+                SetPropA(hwnd, "WineOS2HMenu", (HANDLE)hMenu);
+                DrawMenuBar(hwnd);
+            }
+        }
+    }
 
     hwnd = CreateWindowExA(
         0,
@@ -314,13 +327,18 @@ BOOL32 CDECL os2_WinQueryWindowRect(ULONG hwnd, POS2_RECTL prclDest) {
     return TRUE;
 }
 
-/* Win32WindowFromID (#899) */
 ULONG CDECL os2_WinWindowFromID(ULONG hwndParent, ULONG id) {
     HWND child;
     if (!hwndParent) return 0;
+    if (id == 0x8005U) { /* FID_MENU */
+        HMENU hMenu = (HMENU)GetPropA((HWND)(uintptr_t)hwndParent, "WineOS2HMenu");
+        if (!hMenu) hMenu = GetMenu((HWND)(uintptr_t)hwndParent);
+        return hMenu ? (ULONG)(uintptr_t)hMenu : 0;
+    }
     child = GetDlgItem((HWND)(uintptr_t)hwndParent, (int)id);
     return child ? (ULONG)(uintptr_t)child : hwndParent;
 }
+
 
 /* Win32QueryWindow (#834) */
 ULONG CDECL os2_WinQueryWindow(ULONG hwnd, LONG cmd) {

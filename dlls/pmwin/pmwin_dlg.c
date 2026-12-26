@@ -26,6 +26,7 @@ typedef ULONG (CDECL *PFN_OS2_WP)(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 typedef const void* (CDECL *PFN_wineos2_find_lx_resource)(uint16_t type, uint16_t id, uint32_t *out_size);
 extern void pmwin_bind_cpu286(CPU286_Context *ctx);
 extern uint32_t pmwin_call_wndproc16(uint16_t sel, uint16_t off, ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
+extern ULONG pmwin_handle_menu_message(HMENU hMenu, HWND hwndOwner, ULONG msg, ULONG mp1, ULONG mp2);
 
 #pragma pack(push, 1)
 
@@ -65,13 +66,19 @@ typedef struct {
 #pragma pack(pop)
 
 static const char *map_os2_atom_to_win32(uint16_t atom) {
-    /* On OS/2 PM: WC_FRAME=1, WC_COMBOBOX=2, WC_BUTTON=3, WC_MENU=4,
-     *       WC_STATIC=5, WC_ENTRYFIELD=6, WC_LISTBOX=7, WC_SCROLLBAR=8, WC_TITLEBAR=9 */
     switch (atom & 0x00FF) {
-        case 0x0003: return "BUTTON";  /* WC_BUTTON */
-        case 0x0005: return "STATIC";  /* WC_STATIC */
-        case 0x0006: return "EDIT";    /* WC_ENTRYFIELD */
-        case 0x0007: return "LISTBOX"; /* WC_LISTBOX */
+        case 0x0002: return "COMBOBOX";          /* WC_COMBOBOX */
+        case 0x0003: return "BUTTON";            /* WC_BUTTON */
+        case 0x0005: return "STATIC";            /* WC_STATIC */
+        case 0x0006: return "EDIT";              /* WC_ENTRYFIELD */
+        case 0x0007: return "LISTBOX";           /* WC_LISTBOX */
+        case 0x0008: return "SCROLLBAR";         /* WC_SCROLLBAR */
+        case 0x000A: return "EDIT";              /* WC_MLE (Multi-Line Entry) */
+        case 0x0020: return "EDIT";              /* WC_SPINBUTTON */
+        case 0x0021: return "LISTBOX";           /* WC_CONTAINER */
+        case 0x0022: return "msctls_trackbar32"; /* WC_SLIDER */
+        case 0x0023: return "LISTBOX";           /* WC_VALUESET */
+        case 0x0024: return "SysTabControl32";   /* WC_NOTEBOOK */
         default:     return "STATIC";
     }
 }
@@ -137,13 +144,19 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
         if (msg == WM_COMMAND) {
             ULONG id = LOWORD(wParam);
             UINT code = HIWORD(wParam);
-            /* mp1 = Control ID, mp2 = CMDSRC_PUSHBUTTON (1) */
             if (code == 0x0300 || code == 0x0400) {
+                return 0;
+            }
+            extern BOOL pmwin_is_help_menu_id(uint16_t id);
+            if (pmwin_is_help_menu_id((uint16_t)id)) {
+                check_and_dispatch_help_msg(0x00001001U, 0x0222U, id);
                 return 0;
             }
             printf("[PMWIN] WM_COMMAND id=%u (notify=%u)\n", id, HIWORD(wParam));
             fflush(stdout);
-            return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_COMMAND, id, 0x00000001U);
+            /* mp2 = CMDSRC_MENU (2) se lParam == 0, senao CMDSRC_PUSHBUTTON (1) */
+            ULONG cmd_src = (lParam == 0) ? 0x00000002U : 0x00000001U;
+            return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_COMMAND, id, cmd_src);
         }
         if (msg == WM_CLOSE) {
             /* NOn OS/2 PM, if WndProc not use WM_CLOSE (or call WinDefWindowProc),
@@ -280,10 +293,20 @@ static void create_os2_dialog_controls(HWND hwndDlg, const uint8_t *base, uint32
             if (b_type == 0x0001 || b_type == 0x0002) {
                 win_style |= BS_AUTOCHECKBOX;
             } else if (b_type == 0x0003 || b_type == 0x0004) {
+               if(it->flStyle & 0x4000)
+                win_style |= WS_GROUP;
+               else
                 win_style |= BS_AUTORADIOBUTTON;
             } else {
                 win_style |= BS_PUSHBUTTON;
             }
+        } else if (strcmp(cls, "COMBOBOX") == 0) {
+            win_style |= CBS_DROPDOWNLIST | WS_VSCROLL;
+            if (wcy < 80) wcy = 100; /* Dropdown list height in Win32 */
+        } else if (strcmp(cls, "LISTBOX") == 0) {
+            win_style |= WS_BORDER | WS_VSCROLL | LBS_NOTIFY;
+        } else if (strcmp(cls, "SCROLLBAR") == 0) {
+            win_style |= (wcx > wcy) ? SBS_HORZ : SBS_VERT;
         }
 
         CreateWindowExA(
@@ -429,6 +452,12 @@ BOOL32 CDECL os2_WinSetFocus(ULONG hwndDesktop, ULONG hwndSetFocus) {
 ULONG CDECL os2_WinSendMsg(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
     if (check_and_dispatch_help_msg(hwnd, msg, mp1)) return 0;
     if (!hwnd) return 0;
+    if (msg >= 0x0180U && msg <= 0x019FU) {
+        HMENU hMenu = (HMENU)(uintptr_t)hwnd;
+        if (IsMenu(hMenu)) {
+            return pmwin_handle_menu_message(hMenu, GetActiveWindow(), msg, mp1, mp2);
+        }
+    }
     return (ULONG)SendMessageA((HWND)(uintptr_t)hwnd, (UINT)translate_os2_msg_to_win32(msg),
                                (WPARAM)mp1, (LPARAM)mp2);
 }
@@ -469,6 +498,7 @@ ULONG CDECL os2_WinDefDlgProc(ULONG hwndDlg, ULONG msg, ULONG mp1, ULONG mp2) {
 ULONG CDECL os2_WinLoadDlg(ULONG hwndParent, ULONG hwndOwner, PVOID pfnDlgProc,
                            ULONG hmod, ULONG idDlg, PVOID pCreateParams) {
     HWND parent = (hwndParent <= 2) ? NULL : (HWND)(uintptr_t)hwndParent;
+    HWND owner  = (hwndOwner  <= 2) ? NULL : (HWND)(uintptr_t)hwndOwner;
     HWND hwndDlg;
     HMODULE hCore;
     PFN_wineos2_find_lx_resource pfnFindRsrc;
@@ -477,17 +507,12 @@ ULONG CDECL os2_WinLoadDlg(ULONG hwndParent, ULONG hwndOwner, PVOID pfnDlgProc,
 
     ensure_pm_frame_class();
 
-    if (hwndOwner > 2) {
-        hwndDlg = (HWND)(uintptr_t)hwndOwner;
-        SetWindowLongPtrA(hwndDlg, GWLP_WNDPROC, (LONG_PTR)pm_bridge_wndproc);
-    } else {
-        hwndDlg = CreateWindowExA(
-            0, "WineOS2PMFrame", "OS/2 Dialog",
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE,
-            CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
-            parent, NULL, GetModuleHandleA(NULL), NULL
-        );
-    }
+    hwndDlg = CreateWindowExA(
+        WS_EX_DLGMODALFRAME, "WineOS2PMFrame", "OS/2 Dialog",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
+        CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
+        owner ? owner : parent, NULL, GetModuleHandleA(NULL), NULL
+    );
 
     if (!hwndDlg) return 0;
 
@@ -495,17 +520,16 @@ ULONG CDECL os2_WinLoadDlg(ULONG hwndParent, ULONG hwndOwner, PVOID pfnDlgProc,
         SetPropA(hwndDlg, "WineOS2DlgProc", (HANDLE)pfnDlgProc);
     }
 
-
     hCore = GetModuleHandleA(NULL);
     pfnFindRsrc = hCore
-    ? (PFN_wineos2_find_lx_resource)GetProcAddress(hCore, "wineos2_find_lx_resource")
-    : NULL;
+        ? (PFN_wineos2_find_lx_resource)GetProcAddress(hCore, "wineos2_find_lx_resource")
+        : NULL;
     base = pfnFindRsrc
-    ? (const uint8_t *)pfnFindRsrc(OS2_RT_DIALOG, (uint16_t)idDlg, &rsrc_size)
-    : NULL;
+        ? (const uint8_t *)pfnFindRsrc(OS2_RT_DIALOG, (uint16_t)idDlg, &rsrc_size)
+        : NULL;
 
-    printf("[PMWIN] WinLoadDlg id=%u pfnDlgProc=%p rsrc=%p size=%u\n",
-           idDlg, pfnDlgProc, base, rsrc_size);
+    printf("[PMWIN] WinLoadDlg id=%u pfnDlgProc=%p owner=0x%08X rsrc=%p size=%u\n",
+           idDlg, pfnDlgProc, hwndOwner, base, rsrc_size);
     fflush(stdout);
 
     if (base && rsrc_size >= sizeof(OS2_DLGTEMPLATE)) {
@@ -513,25 +537,25 @@ ULONG CDECL os2_WinLoadDlg(ULONG hwndParent, ULONG hwndOwner, PVOID pfnDlgProc,
     }
 
     if (pfnDlgProc) {
-        ((PFN_OS2_WP)pfnDlgProc)((ULONG)(uintptr_t)hwndDlg,
-                                 OS2_WM_INITDLG,
-                                 (ULONG)(uintptr_t)hwndOwner,
-                                 (ULONG)(uintptr_t)pCreateParams);
+        os2_386_call_guest(pfnDlgProc, 4,
+                           (uint32_t)(uintptr_t)hwndDlg,
+                           OS2_WM_INITDLG,
+                           (uint32_t)hwndOwner,
+                           (uint32_t)(uintptr_t)pCreateParams);
     }
 
     InvalidateRect(hwndDlg, NULL, TRUE);
     return (ULONG)(uintptr_t)hwndDlg;
 }
 
-
 /* Win32DlgBox (#923) */
 ULONG CDECL os2_WinDlgBox(ULONG hwndParent, ULONG hwndOwner, PVOID pfnDlgProc,
                           ULONG hmod, ULONG idDlg, PVOID pCreateParams) {
     HWND hOwner = (hwndOwner > 2) ? (HWND)(uintptr_t)hwndOwner : NULL;
-    ULONG hwndDlg = os2_WinLoadDlg(hwndParent, 0, pfnDlgProc, hmod, idDlg, pCreateParams);
+    ULONG hwndDlg = os2_WinLoadDlg(hwndParent, hwndOwner, pfnDlgProc, hmod, idDlg, pCreateParams);
     if (!hwndDlg) return 0xFFFFFFFFU; /* DID_ERROR */
 
-        HWND hDlg = (HWND)(uintptr_t)hwndDlg;
+    HWND hDlg = (HWND)(uintptr_t)hwndDlg;
     SetPropA(hDlg, "WineOS2DlgDone",   (HANDLE)(uintptr_t)0);
     SetPropA(hDlg, "WineOS2DlgResult", (HANDLE)(uintptr_t)0);
 
@@ -565,6 +589,7 @@ ULONG CDECL os2_WinDlgBox(ULONG hwndParent, ULONG hwndOwner, PVOID pfnDlgProc,
 
     return result;
 }
+
 
 /* Win32SubclassWindow (#929) */
 PVOID CDECL os2_WinSubclassWindow(ULONG hwnd, PVOID pfnwp) {
