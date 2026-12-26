@@ -128,9 +128,6 @@ static ULONG dispatch_to_os2_proc(HWND hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
 }
 
 
-
-#define OS2_WM_PAINT 0x0023
-
 static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     PFN_OS2_WP pfnSub   = (PFN_OS2_WP)GetPropA(hwnd, "WineOS2SubProc");
     PFN_OS2_WP pfnDlg   = (PFN_OS2_WP)GetPropA(hwnd, "WineOS2DlgProc");
@@ -138,50 +135,76 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
     uint16_t   wp16_off = (uint16_t)(uintptr_t)GetPropA(hwnd, "WineOS2Wp16Off");
 
     if (pfnSub || pfnDlg || wp16_sel || wp16_off) {
-        if (msg == WM_PAINT && (wp16_sel || wp16_off)) {
-            return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_PAINT, 0, 0);
-        }
-        if (msg == WM_COMMAND) {
-            ULONG id = LOWORD(wParam);
-            UINT code = HIWORD(wParam);
-            if (code == 0x0300 || code == 0x0400) {
-                return 0;
+        switch (msg) {
+            case WM_PAINT:
+                return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_PAINT, 0, 0);
+
+            case WM_SIZE: {
+                /* OS/2 WM_SIZE (0x0007): mp1 = MAKELONG(old_cx, old_cy), mp2 = MAKELONG(new_cx, new_cy) */
+                ULONG new_size = ((ULONG)HIWORD(lParam) << 16) | LOWORD(lParam);
+                return (LRESULT)dispatch_to_os2_proc(hwnd, 0x0007U, new_size, new_size);
             }
-            extern BOOL pmwin_is_help_menu_id(uint16_t id);
-            if (pmwin_is_help_menu_id((uint16_t)id)) {
-                check_and_dispatch_help_msg(0x00001001U, 0x0222U, id);
-                return 0;
+
+            case WM_TIMER:
+                /* OS/2 WM_TIMER (0x0024): mp1 = idTimer */
+                return (LRESULT)dispatch_to_os2_proc(hwnd, 0x0024U, (ULONG)wParam, 0);
+
+            case WM_CHAR:
+                /* OS/2 WM_CHAR (0x007A): mp1 = KC_CHAR (1), mp2 = charCode */
+                return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_CHAR, 0x0001U, (ULONG)(wParam & 0xFFFFU));
+
+            case WM_MOUSEMOVE:
+            case WM_LBUTTONDOWN:
+            case WM_LBUTTONUP:
+            case WM_LBUTTONDBLCLK:
+            case WM_RBUTTONDOWN:
+            case WM_RBUTTONUP: {
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                int16_t mx = (int16_t)LOWORD(lParam);
+                int16_t my = (int16_t)((rc.bottom - rc.top) - HIWORD(lParam));
+                ULONG mp1 = ((ULONG)(uint16_t)my << 16) | (uint16_t)mx;
+                ULONG os2_msg = 0x0070U;
+                if (msg == WM_LBUTTONDOWN)   os2_msg = 0x0071U;
+                else if (msg == WM_LBUTTONUP)     os2_msg = 0x0072U;
+                else if (msg == WM_LBUTTONDBLCLK) os2_msg = 0x0073U;
+                else if (msg == WM_RBUTTONDOWN)   os2_msg = 0x0074U;
+                else if (msg == WM_RBUTTONUP)     os2_msg = 0x0075U;
+                return (LRESULT)dispatch_to_os2_proc(hwnd, os2_msg, mp1, 0);
             }
-            printf("[PMWIN] WM_COMMAND id=%u (notify=%u)\n", id, HIWORD(wParam));
-            fflush(stdout);
-            /* mp2 = CMDSRC_MENU (2) se lParam == 0, senao CMDSRC_PUSHBUTTON (1) */
-            ULONG cmd_src = (lParam == 0) ? 0x00000002U : 0x00000001U;
-            return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_COMMAND, id, cmd_src);
-        }
-        if (msg == WM_CLOSE) {
-            /* NOn OS/2 PM, if WndProc not use WM_CLOSE (or call WinDefWindowProc),
-             * the subsystem will use WM_QUIT to exut the WinGetMsg loop before close the window. */
-            dispatch_to_os2_proc(hwnd, OS2_WM_CLOSE, 0, 0);
-            PostQuitMessage(0);
-            return 0;
-        }
-        if (msg == WM_DESTROY) {
-            dispatch_to_os2_proc(hwnd, OS2_WM_DESTROY, 0, 0);
-            RemovePropA(hwnd, "WineOS2SubProc");
-            RemovePropA(hwnd, "WineOS2DlgProc");
-            RemovePropA(hwnd, "WineOS2PrevProc");
-            return 0;
-        }
-        if (msg == 0x007E || msg == 0x007F) { /* WM_VRNENABLED / WM_VRNDISABLED */
-            return (LRESULT)dispatch_to_os2_proc(hwnd, (ULONG)msg, (ULONG)wParam, (ULONG)lParam);
-        }
-        if (msg == WM_PAINT && pfnSub) {
-            return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_PAINT, 0, 0);
+
+            case WM_COMMAND: {
+                ULONG id = LOWORD(wParam);
+                UINT code = HIWORD(wParam);
+                if (code == 0x0300 || code == 0x0400) return 0;
+                extern BOOL pmwin_is_help_menu_id(uint16_t id);
+                if (pmwin_is_help_menu_id((uint16_t)id)) {
+                    check_and_dispatch_help_msg(0x00001001U, 0x0222U, id);
+                    return 0;
+                }
+                ULONG cmd_src = (lParam == 0) ? 0x00000002U : 0x00000001U;
+                return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_COMMAND, id, cmd_src);
+            }
+
+            case WM_CLOSE:
+                dispatch_to_os2_proc(hwnd, OS2_WM_CLOSE, 0, 0);
+                PostQuitMessage(0);
+                return 0;
+
+            case WM_DESTROY:
+                dispatch_to_os2_proc(hwnd, OS2_WM_DESTROY, 0, 0);
+                RemovePropA(hwnd, "WineOS2SubProc");
+                RemovePropA(hwnd, "WineOS2DlgProc");
+                RemovePropA(hwnd, "WineOS2PrevProc");
+                return 0;
+
+            case 0x007E: /* WM_VRNENABLED */
+            case 0x007F: /* WM_VRNDISABLED */
+                return (LRESULT)dispatch_to_os2_proc(hwnd, (ULONG)msg, (ULONG)wParam, (ULONG)lParam);
         }
     }
     return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
-
 
 void ensure_pm_frame_class(void) {
     static BOOL registered = FALSE;

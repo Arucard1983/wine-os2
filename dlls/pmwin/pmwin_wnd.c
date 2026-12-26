@@ -191,6 +191,21 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
 
     ensure_pm_frame_class();
 
+    hwnd = CreateWindowExA(
+        0,
+        "WineOS2PMFrame",
+        (pszTitle && pszTitle[0]) ? pszTitle : "Wine OS/2 Presentation Manager",
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE,
+        CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
+        parent,
+        NULL,
+        GetModuleHandleA(NULL),
+        NULL
+    );
+
+    if (!hwnd) return 0;
+
+    /* Agora que hwnd é válido, associamos o menu de recursos se FCF_MENU (0x0004) estiver ativo */
     if (idResources != 0) {
         ULONG fcf = pflCreateFlags ? *pflCreateFlags : 0x0004U;
         if (fcf & 0x0004U) {
@@ -202,20 +217,6 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
             }
         }
     }
-
-    hwnd = CreateWindowExA(
-        0,
-        "WineOS2PMFrame",
-        (pszTitle && pszTitle[0]) ? pszTitle : "Wine OS/2 Presentation Manager",
-                           WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE,
-                           CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
-                           parent,
-                           NULL,
-                           GetModuleHandleA(NULL),
-                           NULL
-    );
-
-    if (!hwnd) return 0;
 
     if (phwndClient) {
         *phwndClient = (ULONG)(uintptr_t)hwnd;
@@ -241,7 +242,6 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
 
     return (ULONG)(uintptr_t)hwnd;
 }
-
 
 
 /* Win32DestroyWindow (#728) */
@@ -963,41 +963,36 @@ uint32_t CDECL os2_Win32Alarm(CPU386_STATE *cpu) {
  * 16-BIT NE THUNKS (CPU286_Context - Pascal Calling Convention)
  * ========================================================================= */
 
-/* Win16CreateStdWindow (Ord 9) -> 34 bytes */
+/* Win16CreateStdWindow (Ord 140) -> 32 bytes only!
+ * HWND APIENTRY WinCreateStdWindow(HWND hwndParent, ULONG flStyle, PULONG pflCreateFlags,
+ *                                  PSZ pszClientClass, PSZ pszTitle, ULONG styleClient,
+ *                                  HMODULE hmod, USHORT idResources, PHWND phwndClient) */
 uint32_t CDECL os2_Win16CreateStdWindow(CPU286_Context *ctx) {
     pmwin_bind_cpu286(ctx);
-    uint32_t hwndParent  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 30);
-    uint32_t flStyle     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 26);
-    uint16_t fl_sel      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 24);
-    uint16_t fl_off      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 22);
-    uint16_t cls_sel     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 20);
-    uint16_t cls_off     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 18);
-    uint16_t tit_sel     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 16);
-    uint16_t tit_off     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 14);
-    uint32_t styleClient = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 10);
-    uint16_t hmod        = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
-    uint16_t idResources = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
-    uint16_t cli_sel     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
-    uint16_t cli_off     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
-    /* Note: At OS/2 1.x phwndClient is the last parameter (sp + 0), then the offset self-adjust: */
+    uint32_t hwndParent  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 28);
+    uint32_t flStyle     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 24);
+    uint16_t fl_sel      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 22);
+    uint16_t fl_off      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 20);
+    uint16_t cls_sel     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 18);
+    uint16_t cls_off     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 16);
+    uint16_t tit_sel     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 14);
+    uint16_t tit_off     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 12);
+    uint32_t styleClient = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t hmod        = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t idResources = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t cli_sel     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t cli_off     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
 
     uint32_t *pflCreate  = (fl_sel  || fl_off)  ? (uint32_t *)mode16to32(fl_sel, fl_off)   : NULL;
     const char *pszClass = (cls_sel || cls_off) ? (const char *)mode16to32(cls_sel, cls_off) : NULL;
     const char *pszTitle = (tit_sel || tit_off) ? (const char *)mode16to32(tit_sel, tit_off) : NULL;
+    ULONG *phwndClient   = (cli_sel || cli_off) ? (ULONG *)mode16to32(cli_sel, cli_off)     : NULL;
 
-    /* reload of final offsets (hmod=2B, idResources=2B, phwndClient=4B) */
-    hmod        = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
-    idResources = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
-    cli_sel     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
-    cli_off     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
-
-    ULONG *phwndClient = (cli_sel || cli_off) ? (ULONG *)mode16to32(cli_sel, cli_off) : NULL;
-
-    return (uint32_t)os2_WinCreateStdWindow(
+    return cpu286_ret32(ctx, (uint32_t)os2_WinCreateStdWindow(
         hwndParent, flStyle, (PULONG)pflCreate,
-                                            pszClass, pszTitle, styleClient,
-                                            (ULONG)hmod, (ULONG)idResources, phwndClient
-    );
+        pszClass, pszTitle, styleClient,
+        (ULONG)hmod, (ULONG)idResources, phwndClient
+    ));
 }
 
 /* Win16DestroyWindow (Ord 10) -> 4 bytes */

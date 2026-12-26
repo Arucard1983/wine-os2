@@ -4,6 +4,7 @@
 # =========================================================================
 # MASTER OS/2 NATIVE CORE FUNCTIONS (Official OS/2 32-bit Ordinals)
 # =========================================================================
+701  cdecl WinAlarm(long long) os2_WinAlarm
 703  cdecl WinBeginPaint(long long ptr) os2_WinBeginPaint
 704  cdecl WinCalcFrameRect(long ptr long) os2_WinCalcFrameRect
 716  cdecl WinCreateMsgQueue(long long) os2_WinCreateMsgQueue
@@ -14,6 +15,7 @@
 734  cdecl WinDrawPointer(long long long long long) os2_WinDrawPointer
 738  cdecl WinEndPaint(long) os2_WinEndPaint
 743  cdecl WinFillRect(long ptr long) os2_WinFillRect
+752  cdecl WinGetKeyState(long long) os2_WinGetKeyState
 757  cdecl WinGetPS(long) os2_WinGetPS
 763  cdecl WinInitialize(long) os2_WinInitialize
 765  cdecl WinInvalidateRect(long ptr long) os2_WinInvalidateRect
@@ -26,7 +28,9 @@
 788  cdecl WinMapWindowPoints(long long ptr long) os2_WinMapWindowPoints
 789  cdecl WinMessageBox(long long ptr ptr long long) os2_WinMessageBox
 794  cdecl WinOpenWindowDC(long) os2_WinOpenWindowDC
+796  cdecl WinProcessDlg(long) os2_WinProcessDlg
 800  cdecl WinQueryAnchorBlock(long) os2_WinQueryAnchorBlock
+804  cdecl WinQueryCapture(long) os2_WinQueryCapture
 813  cdecl WinQueryDesktopWindow(long) os2_WinQueryDesktopWindow
 823  cdecl WinQueryPointerPos(long ptr) os2_WinQueryPointerPos
 828  cdecl WinQuerySysPointer(long long long) os2_WinQuerySysPointer
@@ -36,6 +40,7 @@
 837  cdecl WinQueryWindowPos(long ptr) os2_WinQueryWindowPos
 838  cdecl WinQueryWindowProcess(long ptr ptr) os2_WinQueryWindowProcess
 840  cdecl WinQueryWindowRect(long ptr) os2_WinQueryWindowRect
+841  cdecl WinQueryWindowText(long long ptr) os2_WinQueryWindowText
 843  cdecl WinQueryWindowULong(long long) os2_WinQueryWindowULong
 844  cdecl WinQueryWindowUShort(long long) os2_WinQueryWindowUShort
 848  cdecl WinReleasePS(long) os2_WinReleasePS
@@ -72,11 +77,6 @@
 939  cdecl WinQueryPresParam(long long long ptr long ptr long) os2_WinQueryPresParam
 1000 cdecl WinQueryVisibleRegion(long long) os2_WinQueryVisibleRegion
 1001 cdecl WinSetVisibleRegionNotify(long long) os2_WinSetVisibleRegionNotify
-701  cdecl WinAlarm(long long) os2_WinAlarm
-752  cdecl WinGetKeyState(long long) os2_WinGetKeyState
-804  cdecl WinQueryCapture(long) os2_WinQueryCapture
-841  cdecl WinQueryWindowText(long long ptr) os2_WinQueryWindowText
-796  cdecl WinProcessDlg(long) os2_WinProcessDlg
 
 # =========================================================================
 # NE 16-BIT Thunks (Offset 10000)
@@ -139,6 +139,7 @@
 # =========================================================================
 # LX 32-BIT Thunks (Offset 20000)
 # =========================================================================
+20701 cdecl Win32Alarm(ptr) os2_Win32Alarm
 20703 cdecl Win32BeginPaint(ptr) os2_Win32BeginPaint
 20704 cdecl Win32CalcFrameRect(ptr) os2_Win32CalcFrameRect
 20716 cdecl Win32CreateMsgQueue(ptr) os2_Win32CreateMsgQueue
@@ -149,6 +150,7 @@
 20734 cdecl Win32DrawPointer(ptr) os2_Win32DrawPointer
 20738 cdecl Win32EndPaint(ptr) os2_Win32EndPaint
 20743 cdecl Win32FillRect(ptr) os2_Win32FillRect
+20752 cdecl Win32GetKeyState(ptr) os2_Win32GetKeyState
 20757 cdecl Win32GetPS(ptr) os2_Win32GetPS
 20763 cdecl Win32Initialize(ptr) os2_Win32Initialize
 20765 cdecl Win32InvalidateRect(ptr) os2_Win32InvalidateRect
@@ -161,7 +163,9 @@
 20788 cdecl Win32MapWindowPoints(ptr) os2_Win32MapWindowPoints
 20789 cdecl Win32MessageBox(ptr) os2_Win32MessageBox
 20794 cdecl Win32OpenWindowDC(ptr) os2_Win32OpenWindowDC
+20796 cdecl Win32ProcessDlg(ptr) os2_Win32ProcessDlg
 20800 cdecl Win32QueryAnchorBlock(ptr) os2_Win32QueryAnchorBlock
+20804 cdecl Win32QueryCapture(ptr) os2_Win32QueryCapture
 20813 cdecl Win32QueryDesktopWindow(ptr) os2_Win32QueryDesktopWindow
 20823 cdecl Win32QueryPointerPos(ptr) os2_Win32QueryPointerPos
 20828 cdecl Win32QuerySysPointer(ptr) os2_Win32QuerySysPointer
@@ -171,6 +175,7 @@
 20837 cdecl Win32QueryWindowPos(ptr) os2_Win32QueryWindowPos
 20838 cdecl Win32QueryWindowProcess(ptr) os2_Win32QueryWindowProcess
 20840 cdecl Win32QueryWindowRect(ptr) os2_Win32QueryWindowRect
+20841 cdecl Win32QueryWindowText(ptr) os2_Win32QueryWindowText
 20843 cdecl Win32QueryWindowULong(ptr) os2_Win32QueryWindowULong
 20844 cdecl Win32QueryWindowUShort(ptr) os2_Win32QueryWindowUShort
 20848 cdecl Win32ReleasePS(ptr) os2_Win32ReleasePS
@@ -207,8 +212,3 @@
 20939 cdecl Win32QueryPresParam(ptr) os2_Win32QueryPresParam
 21000 cdecl Win32QueryVisibleRegion(ptr) os2_Win32QueryVisibleRegion
 21001 cdecl Win32SetVisibleRegionNotify(ptr) os2_Win32SetVisibleRegionNotify
-20701 cdecl Win32Alarm(ptr) os2_Win32Alarm
-20752 cdecl Win32GetKeyState(ptr) os2_Win32GetKeyState
-20804 cdecl Win32QueryCapture(ptr) os2_Win32QueryCapture
-20841 cdecl Win32QueryWindowText(ptr) os2_Win32QueryWindowText
-20796 cdecl Win32ProcessDlg(ptr) os2_Win32ProcessDlg

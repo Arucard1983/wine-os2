@@ -67,6 +67,131 @@ CPU286_Context *pmwin_get_cpu286(void) {
     return (CPU286_Context *)TlsGetValue(g_tls_cpu286);
 }
 
+/* Translate native MSG from Win32 to OS2_QMSG (coordinates and IDs OS/2 PM) */
+void pmwin_translate_win32_to_os2(const MSG *wmsg, POS2_QMSG pqmsg) {
+    RECT rcClient;
+    int client_h = 0;
+
+    if (wmsg->hwnd && GetClientRect(wmsg->hwnd, &rcClient)) {
+        client_h = rcClient.bottom - rcClient.top;
+    }
+
+    pqmsg->hwnd  = (ULONG)(uintptr_t)wmsg->hwnd;
+    pqmsg->time  = (ULONG)wmsg->time;
+    pqmsg->ptl.x = wmsg->pt.x;
+    pqmsg->ptl.y = GetSystemMetrics(SM_CYSCREEN) - wmsg->pt.y - 1;
+    pqmsg->mp1   = (ULONG)wmsg->wParam;
+    pqmsg->mp2   = (ULONG)wmsg->lParam;
+
+    /* Convert mouse local coordinates  (Win32 top->bottom to OS/2 bottom->top) */
+    ULONG mouse_mp1 = 0;
+    if (wmsg->message >= WM_MOUSEFIRST && wmsg->message <= WM_MOUSELAST) {
+        int16_t mx = (int16_t)(LOWORD(wmsg->lParam));
+        int16_t my = (int16_t)(client_h - HIWORD(wmsg->lParam));
+        mouse_mp1 = ((ULONG)(uint16_t)my << 16) | (uint16_t)mx;
+    }
+
+    switch (wmsg->message) {
+        case WM_PAINT:       pqmsg->msg = 0x0023U; pqmsg->mp1 = 0; pqmsg->mp2 = 0; break; /* WM_PAINT */
+        case WM_CLOSE:       pqmsg->msg = 0x0029U; pqmsg->mp1 = 0; pqmsg->mp2 = 0; break; /* WM_CLOSE */
+        case WM_DESTROY:     pqmsg->msg = 0x002BU; pqmsg->mp1 = 0; pqmsg->mp2 = 0; break; /* WM_DESTROY */
+        case WM_QUIT:        pqmsg->msg = 0x002AU; break;                                 /* WM_QUIT */
+        case WM_TIMER:       pqmsg->msg = 0x0024U; break;                                 /* WM_TIMER */
+        case WM_COMMAND:     pqmsg->msg = 0x0020U; pqmsg->mp1 = LOWORD(wmsg->wParam); break; /* WM_COMMAND */
+        case WM_SYSCOMMAND:  pqmsg->msg = 0x0021U; pqmsg->mp1 = LOWORD(wmsg->wParam); break; /* WM_SYSCOMMAND */
+        case WM_MOUSEMOVE:   pqmsg->msg = 0x0070U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
+        case WM_LBUTTONDOWN: pqmsg->msg = 0x0071U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
+        case WM_LBUTTONUP:   pqmsg->msg = 0x0072U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
+        case WM_LBUTTONDBLCLK:pqmsg->msg= 0x0073U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
+        case WM_RBUTTONDOWN: pqmsg->msg = 0x0074U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
+        case WM_RBUTTONUP:   pqmsg->msg = 0x0075U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
+        case WM_CHAR:
+            pqmsg->msg = 0x007AU; /* OS2_WM_CHAR */
+            pqmsg->mp1 = 0x0001U; /* KC_CHAR */
+            pqmsg->mp2 = (ULONG)(wmsg->wParam & 0xFFFFU);
+            break;
+        default:
+            /* Mantain original signals WM_USER+  */
+            pqmsg->msg = (ULONG)wmsg->message;
+            break;
+    }
+}
+
+/* Translate OS2_QMSG (already converter to OS/2 IDs/coordinates) back to MSG Win32 */
+static void pmwin_translate_os2_to_win32(POS2_QMSG pqmsg, MSG *wmsg) {
+    RECT rcClient;
+    int client_h = 0;
+    HWND hwnd = (HWND)(uintptr_t)pqmsg->hwnd;
+
+    if (hwnd && GetClientRect(hwnd, &rcClient)) {
+        client_h = rcClient.bottom - rcClient.top;
+    }
+
+    memset(wmsg, 0, sizeof(*wmsg));
+    wmsg->hwnd    = hwnd;
+    wmsg->time    = (DWORD)pqmsg->time;
+    wmsg->pt.x    = pqmsg->ptl.x;
+    wmsg->pt.y    = GetSystemMetrics(SM_CYSCREEN) - pqmsg->ptl.y - 1;
+    wmsg->wParam  = (WPARAM)pqmsg->mp1;
+    wmsg->lParam  = (LPARAM)pqmsg->mp2;
+
+    /* Rebuild lParam of Win32 mouse (Y top->bottom) from OS/2 mp1 (Y bottom->top) */
+    LPARAM win_mouse_lp = 0;
+    if (pqmsg->msg >= 0x0070U && pqmsg->msg <= 0x0075U) {
+        int16_t mx = (int16_t)(pqmsg->mp1 & 0xFFFFU);
+        int16_t my_os2 = (int16_t)((pqmsg->mp1 >> 16) & 0xFFFFU);
+        int16_t my_win = (int16_t)(client_h - my_os2);
+        win_mouse_lp = MAKELPARAM((uint16_t)mx, (uint16_t)my_win);
+    }
+
+    switch (pqmsg->msg) {
+        case 0x0023U: /* OS2_WM_PAINT */
+            wmsg->message = WM_PAINT;
+            wmsg->wParam  = 0;
+            wmsg->lParam  = 0;
+            break;
+        case 0x0029U: /* OS2_WM_CLOSE */
+            wmsg->message = WM_CLOSE;
+            wmsg->wParam  = 0;
+            wmsg->lParam  = 0;
+            break;
+        case 0x002BU: /* OS2_WM_DESTROY */
+            wmsg->message = WM_DESTROY;
+            wmsg->wParam  = 0;
+            wmsg->lParam  = 0;
+            break;
+        case 0x002AU: /* OS2_WM_QUIT */
+            wmsg->message = WM_QUIT;
+            break;
+        case 0x0024U: /* OS2_WM_TIMER */
+            wmsg->message = WM_TIMER;
+            break;
+        case 0x0020U: /* OS2_WM_COMMAND */
+            wmsg->message = WM_COMMAND;
+            wmsg->wParam  = MAKEWPARAM((uint16_t)(pqmsg->mp1 & 0xFFFFU), 0);
+            wmsg->lParam  = (pqmsg->mp2 == 0x0001U) ? (LPARAM)hwnd : 0;
+            break;
+        case 0x0021U: /* OS2_WM_SYSCOMMAND */
+            wmsg->message = WM_SYSCOMMAND;
+            wmsg->wParam  = (WPARAM)(pqmsg->mp1 & 0xFFFFU);
+            break;
+        case 0x0070U: wmsg->message = WM_MOUSEMOVE;     wmsg->wParam = 0; wmsg->lParam = win_mouse_lp; break;
+        case 0x0071U: wmsg->message = WM_LBUTTONDOWN;   wmsg->wParam = MK_LBUTTON; wmsg->lParam = win_mouse_lp; break;
+        case 0x0072U: wmsg->message = WM_LBUTTONUP;     wmsg->wParam = 0; wmsg->lParam = win_mouse_lp; break;
+        case 0x0073U: wmsg->message = WM_LBUTTONDBLCLK; wmsg->wParam = MK_LBUTTON; wmsg->lParam = win_mouse_lp; break;
+        case 0x0074U: wmsg->message = WM_RBUTTONDOWN;   wmsg->wParam = MK_RBUTTON; wmsg->lParam = win_mouse_lp; break;
+        case 0x0075U: wmsg->message = WM_RBUTTONUP;     wmsg->wParam = 0; wmsg->lParam = win_mouse_lp; break;
+        case 0x007AU: /* OS2_WM_CHAR */
+            wmsg->message = WM_CHAR;
+            wmsg->wParam  = (WPARAM)(pqmsg->mp2 & 0xFFFFU);
+            wmsg->lParam  = 1;
+            break;
+        default:
+            wmsg->message = (UINT)pqmsg->msg;
+            break;
+    }
+}
+
 extern ULONG CDECL os2_WinDefWindowProc(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 ULONG pmwin_call_wndproc16(uint16_t wp_sel, uint16_t wp_off,
                            ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
@@ -155,37 +280,39 @@ BOOL32 CDECL os2_WinGetMsg(ULONG hab, POS2_QMSG pqmsg, ULONG hwndFilter,
     if (!pqmsg) return FALSE;
     memset(pqmsg, 0, sizeof(*pqmsg));
 
-    ret = GetMessageA(&msg, (HWND)(uintptr_t)hwndFilter,
-                      (UINT)msgFilterFirst, (UINT)msgFilterLast);
-    if (ret <= 0) {
-        pqmsg->msg = OS2_WM_QUIT;
-        return FALSE;
-    }
+    /* Do not pass msgFilterFirst/Last from OS/2 directly to Win32 to avoid
+     * infinite blocking due to incompatiblity of IDs; filter after translate them. */
+    HWND hFilter = (hwndFilter <= 2) ? NULL : (HWND)(uintptr_t)hwndFilter;
 
-    pqmsg->hwnd  = (ULONG)(uintptr_t)msg.hwnd;
-    pqmsg->msg   = (ULONG)msg.message;
-    pqmsg->mp1   = (ULONG)msg.wParam;
-    pqmsg->mp2   = (ULONG)msg.lParam;
-    pqmsg->time  = (ULONG)msg.time;
-    pqmsg->ptl.x = msg.pt.x;
-    pqmsg->ptl.y = msg.pt.y;
-    return TRUE;
+    for (;;) {
+        ret = GetMessageA(&msg, hFilter, 0, 0);
+        if (ret <= 0) {
+            pqmsg->msg = OS2_WM_QUIT;
+            return FALSE;
+        }
+
+        TranslateMessage(&msg);
+        pmwin_translate_win32_to_os2(&msg, pqmsg);
+
+        /* Store Win32 MSG if the program call WinDispatchMsg right after */
+        if (msgFilterFirst == 0 && msgFilterLast == 0) {
+            return TRUE;
+        }
+        if (pqmsg->msg >= msgFilterFirst && pqmsg->msg <= msgFilterLast) {
+            return TRUE;
+        }
+        /* If do not pass OS/2 filter , dispatch normally and read next */
+        DispatchMessageA(&msg);
+    }
 }
 
 /* Win32DispatchMsg (#912) */
 ULONG CDECL os2_WinDispatchMsg(ULONG hab, POS2_QMSG pqmsg) {
     MSG msg;
+    (void)hab;
     if (!pqmsg) return 0;
 
-    memset(&msg, 0, sizeof(msg));
-    msg.hwnd    = (HWND)(uintptr_t)pqmsg->hwnd;
-    msg.message = (UINT)pqmsg->msg;
-    msg.wParam  = (WPARAM)pqmsg->mp1;
-    msg.lParam  = (LPARAM)pqmsg->mp2;
-    msg.time    = (DWORD)pqmsg->time;
-    msg.pt.x    = pqmsg->ptl.x;
-    msg.pt.y    = pqmsg->ptl.y;
-
+    pmwin_translate_os2_to_win32(pqmsg, &msg);
     return (ULONG)DispatchMessageA(&msg);
 }
 
