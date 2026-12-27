@@ -165,6 +165,9 @@ extern uint32_t CDECL os2_Win32QueryWindowText(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Win32LoadMenu(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Win16LoadMenu(CPU286_Context *ctx);
 
+extern uint32_t CDECL os2_Win32CreateWindow(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Win32LoadMessage(CPU386_STATE *cpu);
+
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
         HMODULE hCore;
@@ -271,6 +274,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("PMWIN", 775,  "WINISWINDOWVISIBLE",        os2_Win32IsWindowVisible);
         pfnRegister32("PMWIN", 776,  "WINLOADACCELTABLE",         os2_Win32LoadAccelTable);
         pfnRegister32("PMWIN", 778,  "WINLOADMENU",               os2_Win32LoadMenu);
+        pfnRegister32("PMWIN", 779,  "WINLOADMESSAGE",            os2_Win32LoadMessage);
         pfnRegister32("PMWIN", 780,  "WINLOADPOINTER",            os2_Win32LoadPointer);
         pfnRegister32("PMWIN", 781,  "WINLOADSTRING",             os2_Win32LoadString);
         pfnRegister32("PMWIN", 788,  "WINMAPWINDOWPOINTS",        os2_Win32MapWindowPoints);
@@ -312,6 +316,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("PMWIN", 899,  "WINWINDOWFROMID",           os2_Win32WindowFromID);
         pfnRegister32("PMWIN", 903,  "WINSENDDLGITEMMSG",         os2_Win32SendDlgItemMsg);
         pfnRegister32("PMWIN", 908,  "WINCREATESTDWINDOW",        os2_Win32CreateStdWindow);
+        pfnRegister32("PMWIN", 909,  "WINCREATEWINDOW",           os2_Win32CreateWindow);
         pfnRegister32("PMWIN", 910,  "WINDEFDLGPROC",             os2_Win32DefDlgProc);
         pfnRegister32("PMWIN", 911,  "WINDEFWINDOWPROC",          os2_Win32DefWindowProc);
         pfnRegister32("PMWIN", 912,  "WINDISPATCHMSG",            os2_Win32DispatchMsg);

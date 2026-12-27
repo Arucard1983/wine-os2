@@ -138,6 +138,35 @@ BOOL32 CDECL os2_WinRegisterClass(ULONG hab, const char *pszClassName, PVOID pfn
     return TRUE;
 }
 
+/* Helper: Map Common OS/2 PM class or registed classes  */
+static const char* map_os2_wnd_class(const char *pszClass, OS2_PM_CLASS **out_pm_cls) {
+    *out_pm_cls = NULL;
+    if (!pszClass) return "WineOS2PMFrame";
+
+    /* Atoms numéricos de 16/32 bits (ex: 0xFFFF0003) */
+    if (((uintptr_t)pszClass & 0xFFFF0000U) == 0xFFFF0000U) {
+        uint16_t atom = (uint16_t)((uintptr_t)pszClass & 0xFFFFU);
+        switch (atom) {
+            case 0x0002: return "COMBOBOX";
+            case 0x0003: return "BUTTON";
+            case 0x0004: return "WineOS2PMFrame"; /* WC_MENU */
+            case 0x0005: return "STATIC";
+            case 0x0006: return "EDIT";
+            case 0x0007: return "LISTBOX";
+            case 0x0008: return "SCROLLBAR";
+            default:     return "WineOS2PMFrame";
+        }
+    }
+
+    OS2_PM_CLASS *cls = find_pm_class(pszClass);
+    if (cls) {
+        *out_pm_cls = cls;
+        return "WineOS2PMFrame";
+    }
+    return pszClass;
+}
+
+
 /* WinBeginPaint (32-bit Core & #703) */
 ULONG CDECL os2_WinBeginPaint(ULONG hwnd, ULONG hps, POS2_RECTL prclPaint) {
     PAINTSTRUCT ps;
@@ -436,6 +465,80 @@ ULONG CDECL os2_WinDefWindowProc(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
     return (ULONG)DefWindowProcA((HWND)(uintptr_t)hwnd, (UINT)msg,
                                  (WPARAM)mp1, (LPARAM)mp2);
 }
+
+/* Win32CreateWindow (#909) */
+ULONG CDECL os2_WinCreateWindow(ULONG hwndParent, const char *pszClass, const char *pszName,
+                                ULONG flStyle, LONG x, LONG y, LONG cx, LONG cy,
+                                ULONG hwndOwner, ULONG hwndInsertBehind, ULONG id,
+                                PVOID pCtlData, PVOID pPresParams) {
+    (void)hwndOwner;
+    (void)pCtlData;
+    (void)pPresParams;
+
+    ensure_pm_frame_class();
+
+    HWND parent = map_os2_parent(hwndParent);
+    OS2_PM_CLASS *pm_cls = NULL;
+    const char *win_cls = map_os2_wnd_class(pszClass, &pm_cls);
+
+    DWORD win_style = (parent != NULL) ? (WS_CHILD | WS_CLIPSIBLINGS) : WS_OVERLAPPEDWINDOW;
+    if (flStyle & 0x80000000U) win_style |= WS_VISIBLE;  /* WS_VISIBLE no OS/2 */
+    if (flStyle & 0x40000000U) win_style |= WS_DISABLED; /* WS_DISABLED no OS/2 */
+    if (flStyle & 0x04000000U) win_style |= WS_CLIPCHILDREN;
+
+    int win_x  = (cx <= 0 && cy <= 0 && parent == NULL) ? CW_USEDEFAULT : (int)x;
+    int win_y  = (cx <= 0 && cy <= 0 && parent == NULL) ? CW_USEDEFAULT : (int)y;
+    int win_cx = (cx > 0) ? (int)cx : ((parent == NULL) ? 320 : 0);
+    int win_cy = (cy > 0) ? (int)cy : ((parent == NULL) ? 240 : 0);
+
+    /* Convert Y coordinate of OS/2 (bottom->top) to Win32 (top->bottom) */
+    if (win_y != CW_USEDEFAULT) {
+        int ref_h = GetSystemMetrics(SM_CYSCREEN);
+        if (parent) {
+            RECT rcP;
+            if (GetClientRect(parent, &rcP)) ref_h = rcP.bottom - rcP.top;
+        }
+        win_y = ref_h - (int)y - win_cy;
+        if (win_y < 0 && parent == NULL) win_y = 40;
+    }
+
+    HWND hwnd = CreateWindowExA(
+        0,
+        win_cls,
+        pszName ? pszName : "",
+        win_style,
+        win_x, win_y, win_cx, win_cy,
+        parent,
+        (HMENU)(uintptr_t)id,
+        GetModuleHandleA(NULL),
+        NULL
+    );
+
+    if (!hwnd) return 0;
+
+    if (hwndInsertBehind > 2) {
+        SetWindowPos(hwnd, (HWND)(uintptr_t)hwndInsertBehind, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    }
+
+    if (pm_cls) {
+        if (pm_cls->wp16_sel || pm_cls->wp16_off) {
+            SetPropA(hwnd, "WineOS2Wp16Sel", (HANDLE)(uintptr_t)pm_cls->wp16_sel);
+            SetPropA(hwnd, "WineOS2Wp16Off", (HANDLE)(uintptr_t)pm_cls->wp16_off);
+            pmwin_call_wndproc16(pm_cls->wp16_sel, pm_cls->wp16_off, (ULONG)(uintptr_t)hwnd, OS2_WM_CREATE, 0, 0);
+        } else if (pm_cls->pfnWndProc32) {
+            SetPropA(hwnd, "WineOS2SubProc", (HANDLE)(uintptr_t)pm_cls->pfnWndProc32);
+            os2_386_call_guest((void*)(uintptr_t)pm_cls->pfnWndProc32, 4,
+                               (uint32_t)(uintptr_t)hwnd, OS2_WM_CREATE, 0, 0);
+        }
+    }
+
+    printf("[PMWIN] WinCreateWindow parent=0x%08X cls='%s' id=%u -> hwnd=0x%08X\n",
+           hwndParent, (((uintptr_t)pszClass & 0xFFFF0000U) == 0xFFFF0000U) ? "#ATOM" : (pszClass ? pszClass : ""),
+           id, (ULONG)(uintptr_t)hwnd);
+    fflush(stdout);
+    return (ULONG)(uintptr_t)hwnd;
+}
+
 
 /* WinFillRect (#743 / 16-bit #173) */
 BOOL32 CDECL os2_WinFillRect(ULONG hps, POS2_RECTL prcl, LONG lColor) {
@@ -957,6 +1060,20 @@ uint32_t CDECL os2_Win32GetKeyState(CPU386_STATE *cpu) {
 uint32_t CDECL os2_Win32Alarm(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return (uint32_t)os2_WinAlarm(args[0], args[1]);
+}
+
+uint32_t CDECL os2_Win32CreateWindow(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinCreateWindow(
+        args[0],
+        (const char *)(uintptr_t)args[1],
+        (const char *)(uintptr_t)args[2],
+        args[3],
+        (LONG)args[4], (LONG)args[5], (LONG)args[6], (LONG)args[7],
+        args[8], args[9], args[10],
+        (PVOID)(uintptr_t)args[11],
+        (PVOID)(uintptr_t)args[12]
+    );
 }
 
 /* =========================================================================

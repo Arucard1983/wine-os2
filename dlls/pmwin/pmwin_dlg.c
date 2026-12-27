@@ -15,6 +15,7 @@
 
 #define OS2_RT_DIALOG  4
 #define OS2_RT_STRING  5
+#define OS2_RT_MESSAGE 6
 #define OS2_WM_PAINT   0x0023
 #define OS2_WM_COMMAND 0x0020
 #define OS2_WM_INITDLG 0x003B
@@ -677,6 +678,43 @@ ULONG CDECL os2_WinProcessDlg(ULONG hwndDlg) {
     return result;
 }
 
+/* Win32LoadMessage (#779) */
+LONG CDECL os2_WinLoadMessage(ULONG hab, ULONG hmod, ULONG idMessage, LONG cchMax, PSZ pszBuffer) {
+    (void)hab;
+    (void)hmod;
+    if (!pszBuffer || cchMax <= 0) return 0;
+    pszBuffer[0] = '\0';
+
+    HMODULE hCore = GetModuleHandleA(NULL);
+    PFN_wineos2_find_lx_resource pfnFindRsrc = hCore
+        ? (PFN_wineos2_find_lx_resource)GetProcAddress(hCore, "wineos2_find_lx_resource")
+        : NULL;
+    if (!pfnFindRsrc) return 0;
+
+    uint16_t block_id = (uint16_t)((idMessage / 16) + 1);
+    uint16_t index_in_block = (uint16_t)(idMessage % 16);
+    uint32_t rsrc_size = 0;
+    const uint8_t *p = (const uint8_t *)pfnFindRsrc(OS2_RT_MESSAGE, block_id, &rsrc_size);
+    if (!p || rsrc_size == 0) return 0;
+
+    uint32_t off = 0;
+    for (uint16_t i = 0; i <= index_in_block && off < rsrc_size; i++) {
+        uint8_t slen = p[off++];
+        if (i == index_in_block) {
+            uint32_t avail = (off + slen <= rsrc_size) ? slen : (rsrc_size - off);
+            uint32_t to_copy = (avail < (uint32_t)(cchMax - 1)) ? avail : (uint32_t)(cchMax - 1);
+            memcpy(pszBuffer, p + off, to_copy);
+            pszBuffer[to_copy] = '\0';
+            while (to_copy > 0 && pszBuffer[to_copy - 1] == '\0') {
+                to_copy--;
+            }
+            return (LONG)to_copy;
+        }
+        off += slen;
+    }
+    return 0;
+}
+
 /* =========================================================================
  * 32-BIT LX THUNKS (CPU386_STATE)
  * ========================================================================= */
@@ -800,6 +838,11 @@ uint32_t CDECL os2_Win32LoadString(CPU386_STATE *cpu) {
 uint32_t CDECL os2_Win32ProcessDlg(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return (uint32_t)os2_WinProcessDlg(args[0]);
+}
+
+uint32_t CDECL os2_Win32LoadMessage(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinLoadMessage(args[0], args[1], args[2], (LONG)args[3], (PSZ)(uintptr_t)args[4]);
 }
 
 /* =========================================================================
