@@ -42,4 +42,4 @@ The following native Win32 binaries are exclusive to **Wine-OS/2** and provide e
 
 | Executable | OS/2 Counterpart | Description |
 | :--- | :--- | :--- |
-| **`wip.exe`** | `WIP` (Where Is / Process Utility) | Native inspection and diagnostic utility for querying active Wine-OS/2 processes, modules, or system paths within the emulated OS/2 environment. |
+| **`wip.exe`** | `WIP` (WrapIn Archive) | Installs WrapIn packages directly on Wine-OS/2 subsystem, registering the packages under `HKLM\Software\Wine\WineOS2\WrapIn\Database\Package Name\Package Keys` |
