@@ -21,6 +21,13 @@ typedef struct {
     uint32_t virtual_address_limit;
     int      protectonly;
     int      iopl;
+    uint32_t country_code;          /* Ex: 1 (US), 351 (Portugal) */
+    char     country_file[MAX_PATH];/* Decoy path: C:\OS2\SYSTEM\COUNTRY.SYS */
+    uint32_t codepage_primary;      /* Ex: 850 */
+    uint32_t codepage_secondary;    /* Ex: 437 */
+    char     devinfo_kbd_layout[32];/* Ex: "US", "PO" */
+    char     devinfo_kbd_file[MAX_PATH]; /* Decoy path: C:\OS2\KEYBOARD.DCP */
+    int      device_stub_count;     /* Accepted DEVICE= counted as OK stub. */
 } OS2_CONFIG_SYS;
 
 /* Global configuration instance initialized during environment setup */

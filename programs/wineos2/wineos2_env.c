@@ -142,9 +142,18 @@ static void load_virtual_config_sys(void) {
     g_os2_config_sys.virtual_address_limit = 512;
     g_os2_config_sys.protectonly = 1;
     g_os2_config_sys.iopl = 0;
+    g_os2_config_sys.country_code       = 1;
+    strcpy(g_os2_config_sys.country_file, "C:\\OS2\\SYSTEM\\COUNTRY.SYS");
+    g_os2_config_sys.codepage_primary   = 850;
+    g_os2_config_sys.codepage_secondary = 437;
+    strcpy(g_os2_config_sys.devinfo_kbd_layout, "US");
+    strcpy(g_os2_config_sys.devinfo_kbd_file, "C:\\OS2\\KEYBOARD.DCP");
+    g_os2_config_sys.device_stub_count  = 0;
 
     DWORD disp = 0;
-        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Wine\\WineOS2\\Config.Sys", 0, KEY_READ | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
+        if (RegCreateKeyExA(HKEY_LOCAL_MACHINE, "Software\\Wine\\WineOS2\\Config.Sys", 0, NULL,
+                        REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE | KEY_WOW64_64KEY,
+                        NULL, &hKey, &disp) != ERROR_SUCCESS)
         {
          printf("[Config.Sys] Failed to open/create registry key, using built-in OS/2 defaults.\n");
          return;
@@ -161,28 +170,36 @@ static void load_virtual_config_sys(void) {
             RegSetValueExA(hKey, "MAXWAIT",        0, REG_DWORD, (const BYTE*)&g_os2_config_sys.maxwait, sizeof(DWORD));
             RegSetValueExA(hKey, "VIRTUALADDRESSLIMIT", 0, REG_DWORD, (const BYTE*)&g_os2_config_sys.virtual_address_limit, sizeof(DWORD));
             RegSetValueExA(hKey, "IOPL",           0, REG_SZ,    (const BYTE*)"NO", 3);
+            RegSetValueExA(hKey, "PROTECTONLY",           0, REG_SZ,    (const BYTE*)"YES", 4);
+            RegSetValueExA(hKey, "COUNTRY",  0, REG_SZ, (const BYTE*)"001,C:\\OS2\\SYSTEM\\COUNTRY.SYS", 30);
+            RegSetValueExA(hKey, "CODEPAGE", 0, REG_SZ, (const BYTE*)"850,437", 8);
+            RegSetValueExA(hKey, "DEVINFO",  0, REG_SZ, (const BYTE*)"KBD,US,C:\\OS2\\KEYBOARD.DCP", 27);
+            RegSetValueExA(hKey, "DEVICE",   0, REG_SZ, (const BYTE*)"C:\\OS2\\BOOT\\TESTCFG.SYS", 24);
             printf("[Config.Sys] Initialized default OS/2 configuration in Registry.\n");
         }
 
-
+    /* 1. Set the libpath system variable */
     size = sizeof(buf);
     if (RegQueryValueExA(hKey, "LIBPATH", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS) {
         ExpandEnvironmentStringsA(buf, expanded, sizeof(expanded));
         lstrcpynA(g_os2_config_sys.libpath, expanded, sizeof(g_os2_config_sys.libpath));
     }
-
+    
+    /* 2. Set Protshell system variable */
     size = sizeof(buf);
     if (RegQueryValueExA(hKey, "PROTSHELL", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS) {
         ExpandEnvironmentStringsA(buf, expanded, sizeof(expanded));
         lstrcpynA(g_os2_config_sys.protshell, expanded, sizeof(g_os2_config_sys.protshell));
     }
-
+    
+    /* 3. Set the default settings of Workplace Shell, which is a decoy for now */
     size = sizeof(buf);
     if (RegQueryValueExA(hKey, "RUNWORKPLACE", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS) {
         ExpandEnvironmentStringsA(buf, expanded, sizeof(expanded));
         lstrcpynA(g_os2_config_sys.runworkplace, expanded, sizeof(g_os2_config_sys.runworkplace));
     }
-
+    
+    /* 4. Set the dummy value of the maximum number of threads of a OS/2 program can use */
     size = sizeof(buf);
     if (RegQueryValueExA(hKey, "THREADS", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS) {
         if (type == REG_DWORD && size >= sizeof(DWORD)) {
@@ -191,7 +208,8 @@ static void load_virtual_config_sys(void) {
             g_os2_config_sys.threads = (uint32_t)strtoul(buf, NULL, 10);
         }
     }
-
+    
+    /* 5. Set the decoy value for the maximum seconds of thread scheduler to switch to other threads */
     size = sizeof(buf);
     if (RegQueryValueExA(hKey, "MAXWAIT", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS) {
         if (type == REG_DWORD && size >= sizeof(DWORD)) {
@@ -201,6 +219,7 @@ static void load_virtual_config_sys(void) {
         }
     }
 
+    /* 6. Set virtual adress limit for compatibility */
     size = sizeof(buf);
     if (RegQueryValueExA(hKey, "VIRTUALADDRESSLIMIT", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS) {
         if (type == REG_DWORD && size >= sizeof(DWORD)) {
@@ -210,6 +229,7 @@ static void load_virtual_config_sys(void) {
         }
     }
 
+    /* 7. Enable or Disable IOPL emulation */
     size = sizeof(buf);
     if (RegQueryValueExA(hKey, "IOPL", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS) {
         if (type == REG_DWORD && size >= sizeof(DWORD)) {
@@ -221,9 +241,76 @@ static void load_virtual_config_sys(void) {
         }
     }
 
+    /* 8. Set PROTECTONLY emulation flag, which is a dummy one */
+    size = sizeof(buf);
+    if (RegQueryValueExA(hKey, "PROTECTONLY", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS) {
+        if (type == REG_DWORD && size >= sizeof(DWORD)) {
+            g_os2_config_sys.protectonly  = (*(DWORD*)buf != 0) ? 1 : 0;
+        } else if (type == REG_SZ) {
+            if (_stricmp(buf, "YES") == 0 || strcmp(buf, "1") == 0) {
+                g_os2_config_sys.protectonly  = 1;
+            }
+        }
+    }
+
+    /* 9. COUNTRY=ccc,C:\OS2\SYSTEM\COUNTRY.SYS (real number + decoy path) */
+    size = sizeof(buf);
+    if (RegQueryValueExA(hKey, "COUNTRY", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS && type == REG_SZ) {
+        char *comma = strchr(buf, ',');
+        if (comma) {
+            *comma = '\0';
+            lstrcpynA(g_os2_config_sys.country_file, comma + 1, sizeof(g_os2_config_sys.country_file));
+        }
+        uint32_t ccode = (uint32_t)strtoul(buf, NULL, 10);
+        if (ccode > 0) g_os2_config_sys.country_code = ccode;
+    }
+
+    /* 10. CODEPAGE=ppp,sss Primary and Secundary Code Pages */
+    size = sizeof(buf);
+    if (RegQueryValueExA(hKey, "CODEPAGE", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS && type == REG_SZ) {
+        uint32_t p = 0, s = 0;
+        if (sscanf(buf, "%u,%u", &p, &s) >= 1 && p > 0) {
+            g_os2_config_sys.codepage_primary   = p;
+            g_os2_config_sys.codepage_secondary = (s > 0) ? s : p;
+        }
+    }
+
+    /* 11. DEVINFO=KBD,US,C:\OS2\KEYBOARD.DCP (real layout + decoy .DCP) */
+    size = sizeof(buf);
+    if (RegQueryValueExA(hKey, "DEVINFO", NULL, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS && type == REG_SZ) {
+        if (_strnicmp(buf, "KBD,", 4) == 0) {
+            char *p_layout = buf + 4;
+            char *comma = strchr(p_layout, ',');
+            if (comma) {
+                *comma = '\0';
+                lstrcpynA(g_os2_config_sys.devinfo_kbd_file, comma + 1, sizeof(g_os2_config_sys.devinfo_kbd_file));
+            }
+            while (*p_layout == ' ' || *p_layout == '\t') p_layout++;
+            if (*p_layout) {
+                lstrcpynA(g_os2_config_sys.devinfo_kbd_layout, p_layout, sizeof(g_os2_config_sys.devinfo_kbd_layout));
+            }
+        }
+    }
+
+    /* 12. DEVICE=... (accept DEVICE, DEVICE1..N or REG_MULTI_SZ as null decoy -> always OK) */
+    DWORD idx = 0;
+    char vname[128];
+    while (1) {
+        DWORD vlen = sizeof(vname);
+        size = sizeof(buf);
+        LONG r = RegEnumValueA(hKey, idx++, vname, &vlen, NULL, &type, (LPBYTE)buf, &size);
+        if (r == ERROR_NO_MORE_ITEMS) break;
+        if (r == ERROR_SUCCESS && _strnicmp(vname, "DEVICE", 6) == 0) {
+            g_os2_config_sys.device_stub_count++;
+            printf("[Config.Sys] Virtual Driver Stub OK: %s='%s'\n", vname, (type == REG_SZ) ? buf : "<MULTI_SZ>");
+        }
+    }
+
     RegCloseKey(hKey);
-    printf("[Config.Sys] Loaded -> LIBPATH='%s' | THREADS=%u | MAXWAIT=%u\n",
-           g_os2_config_sys.libpath, g_os2_config_sys.threads, g_os2_config_sys.maxwait);
+    printf("[Config.Sys] Loaded -> LIBPATH='%s' | COUNTRY=%03u | CP=%u,%u | KBD=%s | DEV_STUBS=%d\n",
+           g_os2_config_sys.libpath, g_os2_config_sys.country_code,
+           g_os2_config_sys.codepage_primary, g_os2_config_sys.codepage_secondary,
+           g_os2_config_sys.devinfo_kbd_layout, g_os2_config_sys.device_stub_count);
 }
 
 /*
