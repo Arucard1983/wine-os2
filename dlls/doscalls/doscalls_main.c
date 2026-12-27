@@ -234,7 +234,6 @@ extern uint32_t os2_Dos32QueryCurrentDir(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32DevConfig(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32QueryVerify(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32ScanEnv(CPU386_STATE *cpu);
-extern uint32_t os2_Dos32QueryCp(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32QueryCtryInfo(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32SetExceptionHandler(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32UnsetExceptionHandler(CPU386_STATE *cpu);

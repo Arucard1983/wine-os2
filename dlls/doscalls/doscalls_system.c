@@ -87,6 +87,34 @@ static DWORD read_wineos2_reg_dword(const char* subkey, const char* value_name, 
     return def_val;
 }
 
+/* Read CODEPAGE=ppp,sss from Config.Sys (ex: "850,437") */
+static void read_wineos2_reg_codepages(ULONG *out_primary, ULONG *out_secondary) {
+    char buf[128];
+    ULONG prim = 850, sec = 437;
+
+    if (read_wineos2_reg_string(WINEOS2_REG_CFGSYS, "CODEPAGE", buf, sizeof(buf))) {
+        unsigned int p = 0, s = 0;
+        int n = sscanf(buf, "%u,%u", &p, &s);
+        if (n >= 1 && p > 0) {
+            prim = (ULONG)p;
+            sec  = (n >= 2 && s > 0) ? (ULONG)s : prim;
+        }
+    }
+    if (out_primary)   *out_primary   = prim;
+    if (out_secondary) *out_secondary = sec;
+}
+
+/* Read COUNTRY=001,C:\OS2\SYSTEM\COUNTRY.SYS (ignore the decoy driver) */
+static ULONG read_wineos2_reg_country(void) {
+    char buf[512];
+    if (read_wineos2_reg_string(WINEOS2_REG_CFGSYS, "COUNTRY", buf, sizeof(buf))) {
+        char *comma = strchr(buf, ',');
+        if (comma) *comma = '\0';
+        ULONG c = (ULONG)strtoul(buf, NULL, 10);
+        if (c > 0) return c;
+    }
+    return 1; /*Default values*/
+}
 
 
 
@@ -358,31 +386,66 @@ APIRET CDECL os2_DosScanEnv(PCSZ pszName, PSZ *ppszValue, POS2_PIB pib) {
     return 203; /* ERROR_ENVVAR_NOT_FOUND */
 }
 
-/* DosQueryCp (#323) */
+/* DosQueryCp (#291) */
 APIRET CDECL os2_DosQueryCp(ULONG cb, PULONG arCP, PULONG pcCP) {
-    if (!arCP || !pcCP || cb < sizeof(ULONG)) return 87;
-    arCP[0] = 850; /* CP 850 (Multilingual Latin 1) */
-    *pcCP = sizeof(ULONG);
+    if (!arCP || !pcCP || cb < sizeof(ULONG)) return 87; /* ERROR_INVALID_PARAMETER */
+
+    ULONG prim = 850, sec = 437;
+    read_wineos2_reg_codepages(&prim, &sec);
+
+    arCP[0] = prim;
+    ULONG written = sizeof(ULONG);
+
+    if (cb >= 2 * sizeof(ULONG)) {
+        arCP[1] = prim;
+        written += sizeof(ULONG);
+    }
+    if (cb >= 3 * sizeof(ULONG) && sec != prim) {
+        arCP[2] = sec;
+        written += sizeof(ULONG);
+    }
+
+    *pcCP = written;
     return NO_ERROR;
 }
 
-/* DosQueryCtryInfo (#291) */
+/* DosQueryCtryInfo (#395) - TODO: Create a list of actual codes to remove this hardcoded ones */
 APIRET CDECL os2_DosQueryCtryInfo(ULONG cb, PCOUNTRYCODE pcc, PCOUNTRYINFO pci, PULONG pcbActual) {
     COUNTRYINFO info;
     if (!pcc || !pci || !pcbActual) return 87;
 
+    ULONG def_ctry = read_wineos2_reg_country();
+    ULONG def_cp = 850;
+    read_wineos2_reg_codepages(&def_cp, NULL);
+
+    ULONG target_ctry = (pcc->country == 0)  ? def_ctry : pcc->country;
+    ULONG target_cp   = (pcc->codepage == 0) ? def_cp   : pcc->codepage;
+
     memset(&info, 0, sizeof(info));
-    info.country  = (pcc->country == 0)  ? 351 : pcc->country;  /* 351 = Portugal (ou 1 = US) */
-    info.codepage = (pcc->codepage == 0) ? 850 : pcc->codepage;
-    info.fsDateFmt = 1; /* DD/MM/YYYY */
-    strcpy(info.szCurrency, "EUR");
-    strcpy(info.szThousandsSeparator, ".");
-    strcpy(info.szDecimal, ",");
-    strcpy(info.szDateSeparator, "/");
-    strcpy(info.szTimeSeparator, ":");
-    info.cDecimalPlace = 2;
-    info.fsTimeFmt = 1; /* 24-hour format */
-    strcpy(info.szDataSeparator, ";");
+    info.country  = target_ctry;
+    info.codepage = target_cp;
+
+    if (target_ctry == 1) { /* 001 = USA */
+        info.fsDateFmt = 0; /* MM/DD/YYYY */
+        strcpy(info.szCurrency, "$");
+        strcpy(info.szThousandsSeparator, ",");
+        strcpy(info.szDecimal, ".");
+        strcpy(info.szDateSeparator, "/");
+        strcpy(info.szTimeSeparator, ":");
+        info.cDecimalPlace = 2;
+        info.fsTimeFmt = 0; /* 12-hour */
+        strcpy(info.szDataSeparator, ",");
+    } else { /* 351 = Portugal (DD/MM/YYYY, 24h) */
+        info.fsDateFmt = 1; /* DD/MM/YYYY */
+        strcpy(info.szCurrency, "EUR");
+        strcpy(info.szThousandsSeparator, ".");
+        strcpy(info.szDecimal, ",");
+        strcpy(info.szDateSeparator, "/");
+        strcpy(info.szTimeSeparator, ":");
+        info.cDecimalPlace = 2;
+        info.fsTimeFmt = 1; /* 24-hour */
+        strcpy(info.szDataSeparator, ";");
+    }
 
     ULONG to_copy = (cb < sizeof(COUNTRYINFO)) ? cb : sizeof(COUNTRYINFO);
     memcpy(pci, &info, to_copy);
@@ -688,8 +751,20 @@ uint16_t os2_Dos16GetCp(CPU286_Context* ctx) {
     uint16_t* host_pc = (uint16_t*)mode16to32(pc_sel, pc_off);
     if (!host_ar || !host_pc || cb < 2) return 87;
 
-    host_ar[0] = 850;
-    *host_pc = 2;
+    ULONG prim = 850, sec = 437;
+    read_wineos2_reg_codepages(&prim, &sec);
+
+    host_ar[0] = (uint16_t)prim;
+    uint16_t written = 2;
+    if (cb >= 4) {
+        host_ar[1] = (uint16_t)prim;
+        written += 2;
+    }
+    if (cb >= 6 && sec != prim) {
+        host_ar[2] = (uint16_t)sec;
+        written += 2;
+    }
+    *host_pc = written;
     return NO_ERROR;
 }
 
