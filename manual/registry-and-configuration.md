@@ -15,6 +15,7 @@ All Wine-OS/2 configuration keys reside under the `Software\Wine\WineOS2` namesp
 | `HKLM\Software\Wine\WineOS2\OS2SYS.INI` | `C:\OS2\OS2SYS.INI` | System-wide Presentation Manager profile (`HINI_SYSTEMPROFILE`). |
 | `HKCU\Software\Wine\WineOS2\OS2.INI` | `C:\OS2\OS2.INI` | Per-user Presentation Manager profile (`HINI_USERPROFILE`). |
 | `HKCU\Software\Wine\WineOS2\Profiles\<AppName>` | `<APPNAME>.INI` | Private binary `.INI` profiles created via `PrfOpenProfile()`. |
+| `HKCU\Software\Wine\WineOS2\WrapIn\Database\<Package>` | `DATBAS_C.INI` | WrapIn Database managed by Wine-OS/2 `WIP.EXE` program. |
 
 > **64-bit / WoW64 Note:** All Wine-OS/2 subsystems access these keys using `KEY_WOW64_64KEY` so that 32-bit and 64-bit Wine prefixes share a unified configuration view.
 
