@@ -96,3 +96,43 @@ Wine-OS/2 also includes `posix.exe` (`unixcall.so`) to invoke native Linux/macOS
 ```cmd
 posix --keep-wine-env "Z:\usr\bin\ls" -la
 ```
+## Appendix A: Current needed git add commands
+
+The following commands may be needed, because the remote git cache likes to be overwritten when the base Wine code in synced.
+```
+git add include/os2types.h
+git add include/wineos2_386cpu.h 
+git add include/wineos2_286cpu.h
+git add include/wineos2_sys3175.h
+git add include/wineos2_msgdb.h
+git add dlls/doscalls
+git add dlls/kbdcalls
+git add dlls/moucalls
+git add dlls/viocalls
+git add dlls/quecalls
+git add dlls/msg
+git add dlls/sesmgr
+git add dlls/helpmgr
+git add dlls/nls
+git add dlls/os2sm
+git add dlls/wineos2.cpl
+git add dlls/pmwin
+git add dlls/pmgre
+git add dlls/pmgpi
+git add dlls/pmshapi
+git add dlls/pmwp
+git add dlls/mdm
+git add dlls/mmio
+git add dlls/dive
+git add dlls/so32dll
+git add dlls/tcp32dll
+git add programs/wpi
+git add programs/posix
+git add programs/rexx
+git add programs/rxqueue
+git add programs/rxstack 
+git add programs/pmshell
+git add programs/wineos2
+git add programs/os2help
+git add programs/os2view
+```
