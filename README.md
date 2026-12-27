@@ -71,57 +71,7 @@ resolution, read the rest of this file, the Wine man page, and
 especially the wealth of information found at https://www.winehq.org.
 
 ## QUICK START (OS/2)
-
-If ensure a clean build, run inside the source tree
-
-```
-git add include/os2types.h
-git add include/wineos2_386cpu.h 
-git add include/wineos2_286cpu.h
-git add include/wineos2_sys3175.h
-git add include/wineos2_msgdb.h
-git add dlls/doscalls
-git add dlls/kbdcalls
-git add dlls/moucalls
-git add dlls/viocalls
-git add dlls/quecalls
-git add dlls/msg
-git add dlls/sesmgr
-git add dlls/helpmgr
-git add dlls/nls
-git add dlls/os2sm
-git add dlls/wineos2.cpl
-git add dlls/pmwin
-git add dlls/pmgre
-git add dlls/pmgpi
-git add dlls/pmshapi
-git add dlls/pmwp
-git add dlls/mdm
-git add dlls/mmio
-git add dlls/dive
-git add dlls/so32dll
-git add dlls/tcp32dll
-git add programs/wpi
-git add programs/posix
-git add programs/rexx
-git add programs/rxqueue
-git add programs/rxstack 
-git add programs/pmshell
-git add programs/wineos2
-git add programs/os2help
-git add programs/os2view
-```
-
-
-then compile with the following
-
-```
-./tools/make_makefiles
-./configure --prefix=/opt/wine-os2 --enable-archs=i386,x86_64 --with-mingw
-make -j8
-sudo make install
-```
-The rest are similar to vanilla wine.
+Please read the manual at **[Quick Start Guide](manual/quickstart.md)**
 
 ## REQUIREMENTS
 
@@ -230,36 +180,7 @@ a bug.
 
 ## RUNNING OS/2 PROGRAMS
 
-You need currently to create the prefix, exit and run a patcher script to complete the configuration.
-First, run on your Terminal:
-```
-WINEPREFIX=~/.wine-os2 /opt/wine-os2/bin/wine cmd
-```
-Once completed, type exit to close and then...
-```
-bash ./os2-setup.sh
-```
-To finish the custom subsystem configuration (until a proper method is implemented).
-
-To run OS/2 programs, if you followed the custom instructions, you need to run as...
-```
- WINEPREFIX=~/.wine-os2 /opt/wine-os2/bin/wine wineos2.exe program.exe
-```
-
-Also REXX scripts are supported, but without OS/2 integration yet.
-```
- WINEPREFIX=~/.wine-os2 /opt/wine-os2/bin/wine rexx script.cmd
-```
-
-## INSTALL OS/2 PROGRAMS
-
-Currently Wine-OS/2 provide a native Win32 executable to install by direct extraction and registration on Wine's Registry individual wip files.
-Also known as WarpIn Packages. However it is still a long way before act as a real WarpIn Package Manager to run REXX scripts, install dependencies, etc.
-For now, just download individual WPI files, and then inside Wine's CMD shell, just type:
-
-```
-wpi -i package.wpi
-```
+Read the manual in **[Manual](manual/readme.md)** for further information
 
 ## GETTING MORE INFORMATION
 
