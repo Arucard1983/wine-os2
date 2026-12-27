@@ -24,14 +24,14 @@ Welcome to the **Wine-OS/2** documentation. This manual covers building and conf
    * Why core utilities are built as native Win32 (`PE`) binaries and how standard Wine tools (`cmd`, `notepad`, `help`) are reused.
    * Reference guide for exclusive Wine-OS/2 executables (`wineos2`, `pmshell`, `rexx`, `rxqueue`, `rxstack`, `os2help`, `os2view`, `wpi`).
 
-5. **Executive Loader & Execution Engines** *(Planned)*
-   * Unified `NE` (16-bit segmented LDT + 286 interpreter) and `LX` (32-bit flat + EXEPACK v1/v2 decompression) loader pipeline.
-   * Native OS/2 DLL loading (`LIBPATH` resolution) vs. Wine subsystem DLL trampolines.
+5. **[Executive Loader & Execution Engines](executive-loader.md)**
+   * Unified `NE` (16-bit segmented LDT + 286 interpreter) and `LX` (32-bit flat + `EXEPACK` v1/v2 decompression) loader pipeline.
+   * Preemptive 16-bit multithreading, `LIBPATH` module resolution, and 32-bit syscall trampolines.
 
-6. **Presentation Manager & Graphics (`PMWIN` / `PMGPI` / `PMSHAPI`)** *(Planned)*
-   * 16-bit and 32-bit message loop bridging (`WinGetMsg`, `WinDispatchMsg`, `WndProc16` reentrancy).
-   * Coordinate space conversion (OS/2 bottom-left origin to Win32 top-left origin) and resource loading (`RT_DIALOG`, `RT_MENU`, `RT_STRING`, `RT_MESSAGE`).
+6. **[Presentation Manager & Graphics (`PMWIN` / `PMGPI` / `PMSHAPI`)](presentation-manager.md)**
+   * Bidirectional message loop bridging (`WinGetMsg`, `WinDispatchMsg`) and `WndProc16` re-entrancy.
+   * Coordinate space conversion (OS/2 bottom-left origin to Win32 top-left origin) and binary resource translation (`RT_DIALOG`, `RT_MENU`, `RT_STRING`, `RT_MESSAGE`).
 
-7. **Debugging & Crash Diagnostics (`SYS3175` / `WineDbg`)** *(Planned)*
+7. **[Debugging & Crash Diagnostics (`SYS3175` / `WineDbg`)](debugging-diagnostics.md)**
    * Interpreting `SYS3175` access violation dialogs, vectored exception handling, and `WineDbg` stack traces.
-   * Identifying missing ordinals via `[LX Auto-Stub]` and `[NE Auto-Stub]` logs.
+   * Identifying and implementing missing ordinals via `[LX Auto-Stub]` and `[NE Auto-Stub]` logs.
