@@ -38,4 +38,4 @@ In **Wine-OS/2**, Presentation Manager support is a first-class citizen:
 ### C. Registry-Backed Profiles & Control Panel Integration
 While the NT OS/2 Subsystem pioneered storing `CONFIG.SYS` inside the Registry, **Wine-OS/2** extends this model to the entire Presentation Manager profile system (`PMSHAPI`):
 * `OS2.INI`, `OS2SYS.INI`, and private application `.INI` files are transparently persisted as `REG_BINARY` and `REG_SZ` values under `Software\Wine\WineOS2`.
-* Users can inspect and edit `CONFIG.SYS` directives, environment variables, regional codepages (`COUNTRY`, `CODEPAGE`, `DEVINFO`), and binary `.INI` keys graphically using **`wineos2.cpl`** inside `wine control`.
+* Users can inspect and edit `CONFIG.SYS` directives, environment variables, regional codepages (`COUNTRY`, `CODEPAGE`, `DEVINFO`), and binary `.INI` keys graphically using **`wineos2.cpl`** inside `wine control`. Advanced edition can be done using Wine's Registry Editor, which is useful for private *.ini.
