@@ -436,7 +436,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("DOSCALLS", 141, "DOSSEMCLEAR",       4,  os2_Dos16SemClear);
         pfnRegister("DOSCALLS", 142, "DOSSEMWAIT",        8,  os2_Dos16SemWait);
         pfnRegister("DOSCALLS", 143, "DOSSEMSET",         4,  os2_Dos16SemSet);
-        pfnRegister("DOSCALLS", 144, "DOSEXECPGM",        20, os2_Dos16ExecPgm);
+        pfnRegister("DOSCALLS", 144, "DOSEXECPGM",        24, os2_Dos16ExecPgm);
         pfnRegister("DOSCALLS", 145, "DOSCREATETHREAD",   12, os2_Dos16CreateThread);
         pfnRegister("DOSCALLS", 151, "DOSSEARCHPATH",     16, os2_Dos16SearchPath);
         pfnRegister("DOSCALLS", 152, "DOSSCANENV",        8,  os2_Dos16ScanEnv);

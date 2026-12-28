@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 #include "os2types.h"
 #include "wineos2_286cpu.h"
@@ -171,10 +172,14 @@ static BOOL should_use_native_wine(const char* pgm_path) {
  * TERMQ (OS/2 SESSION TERMINATION QUEUE) WATCHER VIA NT NAMED PIPES
  * ========================================================================= */
 #pragma pack(push, 1)
-typedef struct _OS2_TERMQ_MSG {
+typedef struct _OS2_TERMQ_PIPE_PKT {
+    ULONG  pid;
+    ULONG  event_code;   /* 0 = Session termination event */
+    ULONG  priority;
+    ULONG  cb_data;      /* 4 bytes (idSession + usReturnCode) */
     USHORT idSession;
     USHORT usReturnCode;
-} OS2_TERMQ_MSG;
+} OS2_TERMQ_PIPE_PKT;
 #pragma pack(pop)
 
 typedef struct {
@@ -184,49 +189,50 @@ typedef struct {
 } OS2_TERMQ_WATCH_CTX;
 
 static void build_os2_queue_pipe_name(const char* os2_qname, char* out_pipe, size_t max_len) {
-    /* Convert "\QUEUES\MYAPP.QUE" -> "\\.\pipe\wineos2_q_MYAPP.QUE" */
-    const char* p = os2_qname;
-    if (_strnicmp(p, "\\QUEUES\\", 8) == 0 || _strnicmp(p, "/QUEUES/", 8) == 0) {
-        p += 8;
-    } else {
-        while (*p == '\\' || *p == '/') p++;
+    char clean[MAX_PATH];
+    size_t j = 0;
+    for (size_t i = 0; os2_qname[i] && j + 1 < sizeof(clean); i++) {
+        char c = (char)toupper((unsigned char)os2_qname[i]);
+        if (c == '\\' || c == '/') c = '_';
+        clean[j++] = c;
     }
-
-    snprintf(out_pipe, max_len, "\\\\.\\pipe\\wineos2_q_%s", p);
-    for (size_t i = 17; out_pipe[i]; i++) {
-        if (out_pipe[i] == '\\' || out_pipe[i] == '/') out_pipe[i] = '_';
-    }
+    clean[j] = '\0';
+    snprintf(out_pipe, max_len, "\\\\.\\pipe\\wineos2_que_%s", clean);
 }
 
 static void WINAPI os2_termq_watcher_thread(LPVOID lpParam) {
     OS2_TERMQ_WATCH_CTX* ctx = (OS2_TERMQ_WATCH_CTX*)lpParam;
     if (!ctx) RtlExitUserThread(0);
 
-    /* 1. Wait closing of process using NTDLL */
     NtWaitForSingleObject(ctx->hProcess, FALSE, NULL);
 
-    /* 2. Get ExitCode of process */
     DWORD exit_code = 0;
     GetExitCodeProcess(ctx->hProcess, &exit_code);
     NtClose(ctx->hProcess);
 
-    /* 3. Send termination message (4 bytes: idSession + ReturnCode) to TermQ */
     if (ctx->term_queue[0] != '\0') {
-        char pipe_name[MAX_PATH + 32];
+        char pipe_name[MAX_PATH * 2];
         build_os2_queue_pipe_name(ctx->term_queue, pipe_name, sizeof(pipe_name));
 
         HANDLE hPipe = CreateFileA(pipe_name, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
         if (hPipe != INVALID_HANDLE_VALUE) {
-            OS2_TERMQ_MSG msg;
-            msg.idSession    = (USHORT)(ctx->sess_id & 0xFFFF);
-            msg.usReturnCode = (USHORT)(exit_code & 0xFFFF);
+            DWORD pipe_mode = PIPE_READMODE_MESSAGE;
+            SetNamedPipeHandleState(hPipe, &pipe_mode, NULL, NULL);
+
+            OS2_TERMQ_PIPE_PKT pkt;
+            pkt.pid          = GetCurrentProcessId();
+            pkt.event_code   = 0; /* Event 0: Session terminated */
+            pkt.priority     = 0;
+            pkt.cb_data      = sizeof(USHORT) * 2;
+            pkt.idSession    = (USHORT)(ctx->sess_id & 0xFFFF);
+            pkt.usReturnCode = (USHORT)(exit_code & 0xFFFF);
 
             DWORD written = 0;
-            WriteFile(hPipe, &msg, sizeof(msg), &written, NULL);
+            WriteFile(hPipe, &pkt, sizeof(pkt), &written, NULL);
             CloseHandle(hPipe);
 
             printf("[DOSCALLS-SESS] TermQ '%s' notified -> SessID=%u | RC=%u\n",
-                   ctx->term_queue, msg.idSession, msg.usReturnCode);
+                   ctx->term_queue, pkt.idSession, pkt.usReturnCode);
             fflush(stdout);
         }
     }
@@ -235,7 +241,22 @@ static void WINAPI os2_termq_watcher_thread(LPVOID lpParam) {
     RtlExitUserThread(0);
 }
 
+/* Helper to handle arguments to secundary programs */
+static void format_os2_args_to_cmdline(const char* pPgmname, const char* pArg, char* out_cmd, size_t max_len) {
+    if (!pArg || pArg[0] == '\0') {
+        snprintf(out_cmd, max_len, "\"%s\"", pPgmname);
+        return;
+    }
 
+    size_t argv0_len = strlen(pArg);
+    const char* real_args = pArg + argv0_len + 1;
+
+    if (real_args[0] != '\0') {
+        snprintf(out_cmd, max_len, "\"%s\" %s", pPgmname, real_args);
+    } else {
+        snprintf(out_cmd, max_len, "\"%s\"", pPgmname);
+    }
+}
 
 /* =========================================================================
  * UPDATED DosExecPgm (#283)
@@ -244,7 +265,8 @@ APIRET CDECL os2_DosExecPgm(char* pObjname, ULONG cbObjname, ULONG execFlags,
                             const char* pArg, const char* pEnv, PVOID pResult, const char* pPgmname) {
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
-    char cmd_line[MAX_PATH * 2];
+    char cmd_line[MAX_PATH * 4];
+    char args_only[MAX_PATH * 2];
     BOOL success = FALSE;
     DWORD exit_code = 0;
 
@@ -254,11 +276,25 @@ APIRET CDECL os2_DosExecPgm(char* pObjname, ULONG cbObjname, ULONG execFlags,
     si.cb = sizeof(si);
     memset(&pi, 0, sizeof(pi));
 
+    /* Extrai os argumentos após o argv[0]\0 do OS/2 */
+    args_only[0] = '\0';
+    if (pArg && pArg[0] != '\0') {
+        const char* sub = pArg + strlen(pArg) + 1;
+        if (sub[0] != '\0') {
+            lstrcpynA(args_only, sub, sizeof(args_only));
+        }
+    }
+
     BOOL force_wine = should_use_native_wine(pPgmname);
 
     /* --- STEP 1: OS/2 LX/NE Interpreter Loader --- */
     if (!force_wine) {
-        snprintf(cmd_line, sizeof(cmd_line), "wineos2.exe \"%s\" %s", pPgmname, pArg ? pArg : "");
+        if (args_only[0] != '\0') {
+            snprintf(cmd_line, sizeof(cmd_line), "wineos2.exe \"%s\" %s", pPgmname, args_only);
+        } else {
+            snprintf(cmd_line, sizeof(cmd_line), "wineos2.exe \"%s\"", pPgmname);
+        }
+
         success = CreateProcessA(NULL, cmd_line, NULL, NULL, FALSE, 0, (LPVOID)pEnv, NULL, &si, &pi);
 
         if (success) {
@@ -279,7 +315,7 @@ APIRET CDECL os2_DosExecPgm(char* pObjname, ULONG cbObjname, ULONG execFlags,
     }
 
     /* --- STEP 2: Native Wine Win32/Win16/DOS Execution (CMD, PMSHELL, REXX, PE) --- */
-    snprintf(cmd_line, sizeof(cmd_line), "\"%s\" %s", pPgmname, pArg ? pArg : "");
+    format_os2_args_to_cmdline(pPgmname, pArg, cmd_line, sizeof(cmd_line));
     success = CreateProcessA(NULL, cmd_line, NULL, NULL, FALSE, 0, (LPVOID)pEnv, NULL, &si, &pi);
 
     if (success) {
@@ -400,6 +436,15 @@ APIRET CDECL os2_DosStartSession(POS2_STARTDATA32 psd, PULONG pidSession, PULONG
             }
         }
     }
+
+    if (pidSession) *pidSession = assigned_sess;
+    if (pidProcess) *pidProcess = pi.dwProcessId;
+
+    printf("[DOSCALLS-SESS] DosStartSession -> SessID=%lu | PID=%lu | Pgm='%s' (%s)\n",
+           assigned_sess, pi.dwProcessId, psd->PgmName, use_wine ? "Wine-Win32" : "Wine-OS2");
+    fflush(stdout);
+
+    return NO_ERROR;
 }
 
 static BOOL CALLBACK enum_focus_session_wnd(HWND hwnd, LPARAM lParam) {
@@ -620,46 +665,46 @@ APIRET CDECL os2_DosQueryModuleHandle(const char* pszModname, PULONG phmod) {
  * 16-BIT EMULATED CORES (NE Subsystem Process Marshalling)
  * ========================================================================= */
 
+/* Dos16ExecPgm (#144) - Pascal 16-bit (24 bytes total):
+ * [SP+22..20] = pObjname  (Far Ptr 16:16)
+ * [SP+18]     = cbObjname (SHORT)
+ * [SP+16]     = execFlags (USHORT)
+ * [SP+14..12] = pArg      (Far Ptr 16:16)
+ * [SP+10..8]  = pEnv      (Far Ptr 16:16)
+ * [SP+6..4]   = pResult   (Far Ptr 16:16)
+ * [SP+2..0]   = pPgmname  (Far Ptr 16:16) */
 uint16_t os2_Dos16ExecPgm(CPU286_Context* ctx) {
-                uint16_t obj_sel    = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 18);
-                uint16_t obj_off    = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 16);
-                uint16_t cbObjName  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 14);
-                uint16_t execFlags  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 12);
-                uint16_t arg_sel    = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 10);
-                uint16_t arg_off    = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
-                uint16_t env_sel    = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
-                uint16_t env_off    = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
-                uint16_t res_sel    = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
-                uint16_t res_off    = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+    uint16_t obj_sel   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 22);
+    uint16_t obj_off   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 20);
+    uint16_t cbObjName = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 18);
+    uint16_t execFlags = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 16);
+    uint16_t arg_sel   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 14);
+    uint16_t arg_off   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 12);
+    uint16_t env_sel   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t env_off   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t res_sel   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t res_off   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t pgm_sel   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t pgm_off   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
 
-                /* FIX: Corrected semantic mapping pointers */
-                char* host_objname  = (char*)mode16to32(obj_sel, obj_off);
-                const char* host_arg = (const char*)mode16to32(arg_sel, arg_off);
-                const char* host_env = (const char*)mode16to32(env_sel, env_off);
-                void* host_result   = mode16to32(res_sel, res_off);
+    char* host_objname    = (obj_sel != 0) ? (char*)mode16to32(obj_sel, obj_off) : NULL;
+    const char* host_arg  = (arg_sel != 0) ? (const char*)mode16to32(arg_sel, arg_off) : NULL;
+    const char* host_env  = (env_sel != 0) ? (const char*)mode16to32(env_sel, env_off) : NULL;
+    uint16_t* host_result = (res_sel != 0) ? (uint16_t*)mode16to32(res_sel, res_off) : NULL;
+    const char* host_pgm  = (pgm_sel != 0) ? (const char*)mode16to32(pgm_sel, pgm_off) : NULL;
 
-                if (!host_result) return 87; /* ERROR_INVALID_PARAMETER */
+    if (!host_pgm || !host_result) return 87; /* ERROR_INVALID_PARAMETER */
 
-               /*
-                * In OS/2 16-bit, the executable name path is actually passed via the
-                * Application Name parameter, which often resides in the environment block
-                * or is implicitly deduced. Assuming host_arg or a fallback mechanism provides the path.
-                * We pass host_objname purely as the output buffer for failure tracking.
-                */
+    ULONG result32 = 0;
+    APIRET rc = os2_DosExecPgm(host_objname, (ULONG)cbObjName, (ULONG)execFlags,
+                               host_arg, host_env, &result32, host_pgm);
 
-               ULONG result32 = 0;
+    if (rc == NO_ERROR) {
+        host_result[0] = 0; /* TC_EXIT */
+        host_result[1] = (uint16_t)(result32 & 0xFFFF);
+    }
 
-               /* Safely fallback to arg pointer if target program path isn't separate */
-               const char* pgm_path = host_arg ? host_arg : "";
-
-               APIRET rc = os2_DosExecPgm(host_objname, (ULONG)cbObjName, (ULONG)execFlags, host_arg, host_env, &result32, pgm_path);
-
-                if (rc == NO_ERROR) {
-                    /* Unpack and bind 32-bit results back onto 16-bit RESULTCODES (TermCode + ResultCode layouts) */
-                    *(uint32_t*)host_result = result32;
-                    }
-
-                return (uint16_t)rc;
+    return (uint16_t)rc;
 }
 
 
