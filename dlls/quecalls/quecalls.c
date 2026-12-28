@@ -93,6 +93,20 @@ typedef struct {
     HANDLE          hPipe;  /* NT Named Pipe handle for cross-process IPC */
 } OS2_QUEUE_OBJECT;
 
+/* Build the NT pipe from OS/2 name (ex: "\QUEUES\TEST" -> "\\.\pipe\wineos2_que__QUEUES_TEST") */
+static void que_build_nt_pipe_name(const char* os2_name, char* out_pipe, size_t out_sz) {
+    char clean[MAX_PATH];
+    size_t j = 0;
+    for (size_t i = 0; os2_name[i] && j + 1 < sizeof(clean); i++) {
+        char c = (char)toupper((unsigned char)os2_name[i]);
+        if (c == '\\' || c == '/') c = '_';
+        clean[j++] = c;
+    }
+    clean[j] = '\0';
+    snprintf(out_pipe, out_sz, "\\\\.\\pipe\\wineos2_que_%s", clean);
+}
+
+
 static OS2_QUEUE_OBJECT g_queues[MAX_OS2_QUEUES];
 static RTL_CRITICAL_SECTION g_que_lock;
 static bool g_que_init = false;
@@ -107,16 +121,16 @@ static void que_ensure_init(void) {
 }
 
 /* Build the NT pipe from OS/2 name (ex: "\QUEUES\TEST" -> "\\.\pipe\wineos2_que_TEST") */
-static void que_build_nt_pipe_name(const char* os2_name, char* out_pipe, size_t out_sz) {
+static void build_os2_queue_pipe_name(const char* os2_qname, char* out_pipe, size_t max_len) {
     char clean[MAX_PATH];
     size_t j = 0;
-    for (size_t i = 0; os2_name[i] && j + 1 < sizeof(clean); i++) {
-        char c = (char)toupper((unsigned char)os2_name[i]);
+    for (size_t i = 0; os2_qname[i] && j + 1 < sizeof(clean); i++) {
+        char c = (char)toupper((unsigned char)os2_qname[i]);
         if (c == '\\' || c == '/') c = '_';
         clean[j++] = c;
     }
     clean[j] = '\0';
-    snprintf(out_pipe, out_sz, "\\\\.\\pipe\\wineos2_que_%s", clean);
+    snprintf(out_pipe, max_len, "\\\\.\\pipe\\wineos2_que_%s", clean);
 }
 
 static OS2_QUEUE_OBJECT* que_find_by_handle(HQUEUE hq) {
@@ -127,6 +141,8 @@ static OS2_QUEUE_OBJECT* que_find_by_handle(HQUEUE hq) {
     }
     return NULL;
 }
+
+
 
 static OS2_QUEUE_OBJECT* que_find_by_name(const char* name) {
     if (!name) return NULL;
@@ -191,6 +207,35 @@ static void que_drain_nt_pipe(OS2_QUEUE_OBJECT* q) {
         bytes_avail = 0;
     }
 }
+
+/* Convert a flat 32-bit pointer16:16 (while allocate a free LDT slot) */
+static uint32_t que_flat_to_far16(void* flat_ptr, ULONG size) {
+    if (!flat_ptr || !virtual_ldt) return 0;
+
+    uintptr_t addr = (uintptr_t)flat_ptr;
+    uint16_t sel = 0, off = 0;
+
+    /* 1. Check if exist a free LDT slot to cover that adress */
+    if (mode32to16(flat_ptr, &sel, &off)) {
+        return ((uint32_t)sel << 16) | (uint32_t)off;
+    }
+
+    /* 2. Allocate a slot to the virtual_ldt (index 16..8191) */
+    ULONG limit = (size == 0) ? 0xFFFF : ((size > 0x10000) ? 0xFFFF : (size - 1));
+    for (int i = 16; i < 8192; i++) {
+        if (virtual_ldt[i].base == 0 && virtual_ldt[i].limit == 0 && !virtual_ldt[i].present) {
+            virtual_ldt[i].base    = (uint32_t)addr;
+            virtual_ldt[i].limit   = limit;
+            virtual_ldt[i].present = 1;
+            virtual_ldt[i].type    = LDT_TYPE_SEGMENT;
+            uint16_t new_sel = (uint16_t)((i << 3) | 0x0007);
+            return ((uint32_t)new_sel << 16); /* Offset 0 */
+        }
+    }
+
+    return 0;
+}
+
 
 /* =========================================================================
  * 32-BIT NATIVE CORES (LX Subsystem - Official QUECALLS APIs)
@@ -515,10 +560,9 @@ APIRET CDECL os2_DosPeekQueue(HQUEUE hq, PREQUESTDATA32 pRequest, PULONG pcbData
     }
 }
 
-
-/*=========================================================================
-• 16-BIT EMULATED CORES (NE Subsystem - Pascal Stack Marshalling)
-• ========================================================================= */
+/* =========================================================================
+ * 16-BIT EMULATED CORES (NE Subsystem - Pascal Stack Marshalling)
+ * ========================================================================= */
 
 uint16_t os2_Dos16CreateQueue(CPU286_Context* ctx) {
     uint16_t phq_sel   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
@@ -526,13 +570,15 @@ uint16_t os2_Dos16CreateQueue(CPU286_Context* ctx) {
     uint16_t order     = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
     uint16_t name_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t name_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
     uint16_t* host_phq   = (uint16_t*)mode16to32(phq_sel, phq_off);
     const char* host_str = (const char*)mode16to32(name_sel, name_off);
     if (!host_phq || !host_str) return 87;
+
     HQUEUE hq32 = 0;
     APIRET rc = os2_DosCreateQueue(&hq32, (ULONG)order, host_str);
-    if (rc == NO_ERROR) *host_phq = *(uint16_t*)hq32;
-    return *(uint16_t*)rc;
+    if (rc == NO_ERROR) *host_phq = (uint16_t)hq32;
+    return (uint16_t)rc;
 }
 
 uint16_t os2_Dos16OpenQueue(CPU286_Context* ctx) {
@@ -542,23 +588,25 @@ uint16_t os2_Dos16OpenQueue(CPU286_Context* ctx) {
     uint16_t phq_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
     uint16_t name_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t name_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
     uint16_t* host_pid   = (uint16_t*)mode16to32(pid_sel, pid_off);
     uint16_t* host_phq   = (uint16_t*)mode16to32(phq_sel, phq_off);
     const char* host_str = (const char*)mode16to32(name_sel, name_off);
     if (!host_phq || !host_str) return 87;
+
     ULONG pid32 = 0;
     HQUEUE hq32 = 0;
     APIRET rc = os2_DosOpenQueue(&pid32, &hq32, host_str);
     if (rc == NO_ERROR) {
-        if (host_pid) *host_pid = *(uint16_t*)pid32;
-        *host_phq = *(uint16_t*)hq32;
+        if (host_pid) *host_pid = (uint16_t)pid32;
+        *host_phq = (uint16_t)hq32;
     }
-    return *(uint16_t*)rc;
+    return (uint16_t)rc;
 }
 
 uint16_t os2_Dos16CloseQueue(CPU286_Context* ctx) {
     uint16_t hq = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
-    return *(uint16_t*)os2_DosCloseQueue((HQUEUE)hq);
+    return (uint16_t)os2_DosCloseQueue((HQUEUE)hq);
 }
 
 uint16_t os2_Dos16WriteQueue(CPU286_Context* ctx) {
@@ -568,8 +616,22 @@ uint16_t os2_Dos16WriteQueue(CPU286_Context* ctx) {
     uint16_t data_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
     uint16_t data_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t prio     = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
-    OS2_SEGPTR far_ptr = ((uint32_t)data_sel << 16) | data_off;
-    return *(uint16_t*)os2_DosWriteQueue((HQUEUE)hq, (ULONG)req, (ULONG)cbData, (PVOID)(uintptr_t)far_ptr, (ULONG)(prio & 0xFF));
+
+    que_ensure_init();
+    RtlEnterCriticalSection(&g_que_lock);
+    OS2_QUEUE_OBJECT* q = que_find_by_handle((HQUEUE)hq);
+    bool is_remote = (q && q->is_remote_client);
+    RtlLeaveCriticalSection(&g_que_lock);
+
+    /* Se for fila remota via Pipe NT, converte 16:16 -> flat para copiar os bytes reais */
+    if (is_remote) {
+        void* flat_data = (data_sel != 0 && cbData > 0) ? mode16to32(data_sel, data_off) : NULL;
+        return (uint16_t)os2_DosWriteQueue((HQUEUE)hq, (ULONG)req, (ULONG)cbData, flat_data, (ULONG)(prio & 0xFF));
+    }
+
+    /* Se for in-process, preserva o ponteiro 16:16 original */
+    uint32_t far_ptr = ((uint32_t)data_sel << 16) | data_off;
+    return (uint16_t)os2_DosWriteQueue((HQUEUE)hq, (ULONG)req, (ULONG)cbData, (PVOID)(uintptr_t)far_ptr, (ULONG)(prio & 0xFF));
 }
 
 uint16_t os2_Dos16ReadQueue(CPU286_Context* ctx) {
@@ -585,41 +647,53 @@ uint16_t os2_Dos16ReadQueue(CPU286_Context* ctx) {
     uint16_t prio_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
     uint16_t prio_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t hsem      = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
     PREQUESTDATA16 host_req = (PREQUESTDATA16)mode16to32(req_sel, req_off);
     uint16_t* host_cb       = (uint16_t*)mode16to32(cb_sel, cb_off);
     uint32_t* host_pbuf     = (uint32_t*)mode16to32(buf_sel, buf_off);
     BYTE* host_prio         = prio_sel ? (BYTE*)mode16to32(prio_sel, prio_off) : NULL;
     if (!host_req || !host_cb || !host_pbuf) return 87;
+
     REQUESTDATA32 req32 = {0};
     ULONG cb32 = 0;
     PVOID pbuf32 = NULL;
     BYTE prio8 = 0;
+
     APIRET rc = os2_DosReadQueue((HQUEUE)hq, &req32, &cb32, &pbuf32, (ULONG)elem, (BOOL)(fWait & 0xFF), &prio8, (ULONG)hsem);
     if (rc == NO_ERROR) {
         host_req->pid    = (USHORT)req32.pid;
         host_req->ulData = (USHORT)req32.ulData;
-        *host_cb         = *(uint16_t*)cb32;
-        *host_pbuf       = (uint32_t)(uintptr_t)pbuf32;
+        *host_cb         = (uint16_t)cb32;
+
+        if (pbuf32 && cb32 > 0) {
+            uint32_t mapped16 = que_flat_to_far16(pbuf32, cb32);
+            *host_pbuf = mapped16 ? mapped16 : (uint32_t)(uintptr_t)pbuf32;
+        } else {
+            *host_pbuf = (uint32_t)(uintptr_t)pbuf32;
+        }
+
         if (host_prio) *host_prio = prio8;
     }
-    return *(uint16_t*)rc;
+    return (uint16_t)rc;
 }
 
 uint16_t os2_Dos16QueryQueue(CPU286_Context* ctx) {
     uint16_t hq      = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
     uint16_t cnt_sel = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t cnt_off = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
     uint16_t* host_cnt = (uint16_t*)mode16to32(cnt_sel, cnt_off);
     if (!host_cnt) return 87;
+
     ULONG cnt32 = 0;
     APIRET rc = os2_DosQueryQueue((HQUEUE)hq, &cnt32);
-    if (rc == NO_ERROR) *host_cnt = *(uint16_t*)cnt32;
-    return *(uint16_t*)rc;
+    if (rc == NO_ERROR) *host_cnt = (uint16_t)cnt32;
+    return (uint16_t)rc;
 }
 
 uint16_t os2_Dos16PurgeQueue(CPU286_Context* ctx) {
     uint16_t hq = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
-    return *(uint16_t*)os2_DosPurgeQueue((HQUEUE)hq);
+    return (uint16_t)os2_DosPurgeQueue((HQUEUE)hq);
 }
 
 uint16_t os2_Dos16PeekQueue(CPU286_Context* ctx) {
@@ -636,28 +710,38 @@ uint16_t os2_Dos16PeekQueue(CPU286_Context* ctx) {
     uint16_t prio_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
     uint16_t prio_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t hsem      = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
     PREQUESTDATA16 host_req = (PREQUESTDATA16)mode16to32(req_sel, req_off);
     uint16_t* host_cb       = (uint16_t*)mode16to32(cb_sel, cb_off);
     uint32_t* host_pbuf     = (uint32_t*)mode16to32(buf_sel, buf_off);
     uint16_t* host_elem     = (uint16_t*)mode16to32(elem_sel, elem_off);
     BYTE* host_prio         = prio_sel ? (BYTE*)mode16to32(prio_sel, prio_off) : NULL;
     if (!host_req || !host_cb || !host_pbuf || !host_elem) return 87;
+
     REQUESTDATA32 req32 = {0};
     ULONG cb32 = 0;
     PVOID pbuf32 = NULL;
     ULONG elem32 = (ULONG)*host_elem;
     BYTE prio8 = 0;
+
     APIRET rc = os2_DosPeekQueue((HQUEUE)hq, &req32, &cb32, &pbuf32, &elem32, (BOOL)(fWait & 0xFF), &prio8, (ULONG)hsem);
     if (rc == NO_ERROR) {
         host_req->pid    = (USHORT)req32.pid;
         host_req->ulData = (USHORT)req32.ulData;
-        *host_cb         = *(uint16_t*)cb32;
-        *host_pbuf       = (uint32_t)(uintptr_t)pbuf32;
-        *host_elem       = *(uint16_t*)elem32;
+        *host_cb         = (uint16_t)cb32;
+
+        if (pbuf32 && cb32 > 0) {
+            uint32_t mapped16 = que_flat_to_far16(pbuf32, cb32);
+            *host_pbuf = mapped16 ? mapped16 : (uint32_t)(uintptr_t)pbuf32;
+        } else {
+            *host_pbuf = (uint32_t)(uintptr_t)pbuf32;
+        }
+
         if (host_prio) *host_prio = prio8;
     }
-    return *(uint16_t*)rc;
+    return (uint16_t)rc;
 }
+
 
 /* =========================================================================
  • 32-BIT EMULATED CORES (LX Subsystem - _System Stack Marshalling)            *

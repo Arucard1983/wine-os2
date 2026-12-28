@@ -23,6 +23,7 @@
 10013 cdecl Dos16WriteQueue(ptr) os2_Dos16WriteQueue
 10014 cdecl Dos16QueryQueue(ptr) os2_Dos16QueryQueue
 10015 cdecl Dos16PurgeQueue(ptr) os2_Dos16PurgeQueue
+10016 cdecl Dos16PeekQueue(ptr) os2_Dos16PeekQueue
 
 # =========================================================================
 # 32-BIT NATIVE OS/2 THUNKS (LX Subsystem - Offset 20000)
