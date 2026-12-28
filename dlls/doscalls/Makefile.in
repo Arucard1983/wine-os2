@@ -2,7 +2,7 @@ MODULE    = doscalls.dll
 IMPORTLIB = doscalls
 
 # Link against the native Wine/NT low-level kernel services
-IMPORTS   = advapi32 ntdll
+IMPORTS   = advapi32 user32 ntdll
 
 ENABLE_ARCHS = i386
 

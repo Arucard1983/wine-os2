@@ -96,6 +96,10 @@
 418 cdecl DosQueryModFromEIP(ptr ptr long ptr ptr long) os2_DosQueryModFromEIP
 425 cdecl DosFlatToSel(long) os2_DosFlatToSel
 426 cdecl DosSelToFlat(long) os2_DosSelToFlat
+669 cdecl DosStartSession(ptr ptr ptr) os2_DosStartSession
+670 cdecl DosSelectSession(long) os2_DosSelectSession
+671 cdecl DosSetSession(long ptr) os2_DosSetSession
+672 cdecl DosStopSession(long long) os2_DosStopSession
 
 # =========================================================================
 # 16-BIT LEGACY OS/2 THUNKS (NE Subsystem - Offset 10000)
@@ -155,6 +159,10 @@
 10152 cdecl Dos16ScanEnv(ptr) os2_Dos16ScanEnv
 10423 cdecl Dos16FlatToSel(ptr) os2_Dos16FlatToSel
 10424 cdecl Dos16SelToFlat(ptr) os2_Dos16SelToFlat
+10693 cdecl Dos16StopSession(ptr) os2_Dos16StopSession
+10694 cdecl Dos16SelectSession(ptr) os2_Dos16SelectSession
+10699 cdecl Dos16SetSession(ptr) os2_Dos16SetSession
+10702 cdecl Dos16StartSession(ptr) os2_Dos16StartSession
 
 # =========================================================================
 # 32-BIT NATIVE OS/2 THUNKS (LX Subsystem - Offset 20000)
@@ -251,3 +259,7 @@
 20418 cdecl Dos32QueryModFromEIP(ptr) os2_Dos32QueryModFromEIP
 20425 cdecl Dos32FlatToSel(ptr) os2_Dos32FlatToSel
 20426 cdecl Dos32SelToFlat(ptr) os2_Dos32SelToFlat
+20669 cdecl Dos32StartSession(ptr) os2_Dos32StartSession
+20670 cdecl Dos32SelectSession(ptr) os2_Dos32SelectSession
+20671 cdecl Dos32SetSession(ptr) os2_Dos32SetSession
+20672 cdecl Dos32StopSession(ptr) os2_Dos32StopSession

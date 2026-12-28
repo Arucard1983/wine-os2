@@ -26,97 +26,6 @@ typedef void* (CDECL *PFN_wineos2_get_syscall32_ptr)(void);
 typedef uint32_t(CDECL *PFN_wineos2_register_syscall32)(const char* mod_name, uint32_t ordinal, const char* func_name, void* thunk_ptr);
 
 /* =========================================================================
- * EXTERNAL LINKS TO DOMAIN LOGIC MODULES (32-BIT LX)
- * ========================================================================= */
-extern APIRET CDECL os2_DosOpen(const char* pszFileName, PULONG phFile, PULONG pulAction,
-                                ULONG cbFile, ULONG ulAttribute, ULONG fsOpenFlags,
-                                ULONG fsOpenMode, PVOID pEABuf);
-extern APIRET CDECL os2_DosClose(ULONG hFile);
-extern APIRET CDECL os2_DosDelete(const char* pszFileName, ULONG ulReserved);
-extern APIRET CDECL os2_DosFindFirst(const char* pszFileSpec, PULONG phDir, ULONG ulAttribute,
-                                     PVOID pFindBuf, ULONG cbFindBuf, PULONG pcFindCount, ULONG ulInfoLevel);
-extern APIRET CDECL os2_DosFindNext(ULONG hDir, PVOID pFindBuf, ULONG cbFindBuf, PULONG pcFindCount);
-extern APIRET CDECL os2_DosSetFilePtr(ULONG hFile, LONG ib, ULONG method, PULONG ibActual);
-extern APIRET CDECL os2_DosSetFileSize(ULONG hFile, ULONG cbSize);
-extern APIRET CDECL os2_DosQueryFileInfo(ULONG hFile, ULONG ulInfoLevel, PVOID pBuf, ULONG cbBuf);
-extern APIRET CDECL os2_DosQueryFileMode(const char* pszFileName, PULONG pulAttribute, ULONG ulReserved);
-extern APIRET CDECL os2_DosSetFileMode(const char* pszFileName, ULONG ulAttribute, ULONG ulReserved);
-extern APIRET CDECL os2_DosSetFileInfo(ULONG hFile, ULONG ulInfoLevel, PVOID pBuf, ULONG cbBuf);
-extern APIRET CDECL os2_DosQueryHType(ULONG hFile, PULONG pulHandleType, PULONG pulFlagWord);
-
-extern APIRET CDECL os2_DosAllocMem(PVOID *ppBaseAddress, ULONG cbSize, ULONG ulFlags);
-extern APIRET CDECL os2_DosSearchPath(ULONG flags, const char* pszPathRef, const char* pszFilename, PBYTE pBuf, ULONG cbBuf);
-extern APIRET CDECL os2_DosQuerySysInfo(ULONG iStart, ULONG iLast, PVOID pData, ULONG cbData);
-extern APIRET CDECL os2_DosSetVec(ULONG vecNum, PVOID pHandler, PVOID pPrevHandler);
-extern APIRET CDECL os2_DosGetMachineMode(PBYTE pMode);
-
-extern APIRET CDECL os2_DosCreateEventSem(PCSZ pszName, PULONG phev, ULONG flAttr, BOOL32 fState);
-extern APIRET CDECL os2_DosOpenEventSem(PCSZ pszName, PULONG phev);
-extern APIRET CDECL os2_DosCloseEventSem(ULONG hev);
-extern APIRET CDECL os2_DosResetEventSem(ULONG hev, PULONG pulPostCt);
-extern APIRET CDECL os2_DosPostEventSem(ULONG hev);
-extern APIRET CDECL os2_DosWaitEventSem(ULONG hev, ULONG ulTimeout);
-extern APIRET CDECL os2_DosQueryEventSem(ULONG hev, PULONG pulPostCt);
-
-extern APIRET CDECL os2_DosCreateMutexSem(PCSZ pszName, PULONG phmtx, ULONG flAttr, BOOL32 fState);
-extern APIRET CDECL os2_DosOpenMutexSem(PCSZ pszName, PULONG phmtx);
-extern APIRET CDECL os2_DosCloseMutexSem(ULONG hmtx);
-extern APIRET CDECL os2_DosRequestMutexSem(ULONG hmtx, ULONG ulTimeout);
-extern APIRET CDECL os2_DosReleaseMutexSem(ULONG hmtx);
-extern APIRET CDECL os2_DosQueryMutexSem(ULONG hmtx, PULONG ppid, PULONG ptid, PULONG pulCount);
-
-extern APIRET CDECL os2_DosCreateMuxWaitSem(PCSZ pszName, PULONG phmux, ULONG cSemRec, PVOID pSemRec, ULONG flAttr);
-extern APIRET CDECL os2_DosCloseMuxWaitSem(ULONG hmux);
-extern APIRET CDECL os2_DosWaitMuxWaitSem(ULONG hmux, ULONG ulTimeout, PULONG pulUser);
-extern APIRET CDECL os2_DosAddMuxWaitSem(ULONG hmux, PVOID pSemRec);
-extern APIRET CDECL os2_DosDeleteMuxWaitSem(ULONG hmux, ULONG hsem);
-
-extern APIRET CDECL os2_DosQueryCurrentDisk(PULONG pdisknum, PULONG plogical);
-extern APIRET CDECL os2_DosSetDefaultDisk(ULONG disknum);
-extern APIRET CDECL os2_DosSetCurrentDir(const char* pszDir);
-extern APIRET CDECL os2_DosQueryCurrentDir(ULONG disknum, PBYTE pBuf, PULONG pcbBuf);
-extern APIRET CDECL os2_DosDevConfig(PVOID pDevInfo, ULONG item);
-extern APIRET CDECL os2_DosQueryVerify(PBOOL32 pfVerify);
-extern APIRET CDECL os2_DosScanEnv(PCSZ pszName, PSZ *ppszValue, POS2_PIB pib);
-extern APIRET CDECL os2_DosQueryCp(ULONG cb, PULONG arCP, PULONG pcCP);
-extern APIRET CDECL os2_DosQueryCtryInfo(ULONG cb, PVOID pcc, PVOID pci, PULONG pcbActual);
-extern ULONG CDECL os2_DosFlatToSel(ULONG ulFlatAddr);
-extern ULONG CDECL os2_DosSelToFlat(ULONG ulFlatAddr);
-
-/* File & Directory Core Prototypes */
-extern APIRET CDECL os2_DosSetPathInfo(const char* pszPathName, ULONG ulInfoLevel,
-                                       PVOID pInfoBuf, ULONG cbInfoBuf, ULONG flOptions);
-extern APIRET CDECL os2_DosQueryPathInfo(const char* pszPathName, ULONG ulInfoLevel,
-                                         PVOID pInfoBuf, ULONG cbInfoBuf);
-extern APIRET CDECL os2_DosDeleteDir(const char* pszDir);
-extern APIRET CDECL os2_DosCreateDir(const char* pszDirName, PVOID peaop2);
-extern APIRET CDECL os2_DosResetBuffer(ULONG hFile);
-extern APIRET CDECL os2_DosCopy(const char* pszOld, const char* pszNew, ULONG option);
-extern APIRET CDECL os2_DosFindClose(ULONG hDir);
-extern APIRET CDECL os2_DosMove(const char* pszOld, const char* pszNew);
-extern APIRET CDECL os2_DosQueryFSInfo(ULONG ulDrive, ULONG ulInfoLevel, PVOID pBuf, ULONG cbBuf);
-
-/* System, Process & Semaphore Core Prototypes */
-extern APIRET CDECL os2_DosGetDateTime(PVOID pdt);
-extern APIRET CDECL os2_DosQueryAppType(const char* pszName, PULONG pFlags);
-extern APIRET CDECL os2_DosOpenMuxWaitSem(PCSZ pszName, PULONG phmux);
-extern APIRET CDECL os2_DosQueryMuxWaitSem(ULONG hmux, PULONG pcSemRec, PSEMRECORD pSemRec, PULONG pflAttr);
-extern APIRET CDECL os2_DosSetExceptionHandler(PVOID pERegRec);
-extern APIRET CDECL os2_DosUnsetExceptionHandler(PVOID pERegRec);
-extern APIRET CDECL os2_DosSetSignalExceptionFocus(BOOL32 flag, PULONG pulTimes);
-
-extern APIRET CDECL os2_DosQueryModFromEIP(PULONG phMod, PULONG pObjNum, ULONG BuffLen, PCHAR pBuff, PULONG pOffset, ULONG Address);
-extern APIRET CDECL os2_DosQueryModuleName(ULONG hmod, ULONG cbName, PCHAR pch);
-extern APIRET CDECL os2_DosError(ULONG error);
-extern APIRET CDECL os2_DosUnwindException(PVOID pHandler, PVOID TargetIP, PVOID pERepRec);
-extern APIRET CDECL os2_DosQueryModuleHandle(const char* pszModname, PULONG phmod);
-
-extern APIRET CDECL os2_DosAllocSharedMem(PVOID *ppb, PCSZ pszName, ULONG cb, ULONG flag);
-extern APIRET CDECL os2_DosGetNamedSharedMem(PVOID *ppb, PCSZ pszName, ULONG flag);
-extern APIRET CDECL os2_DosGetSharedMem(PVOID pb, ULONG flag);
-extern APIRET CDECL os2_DosGiveSharedMem(PVOID pb, ULONG pid, ULONG flag);
-
-/* =========================================================================
  * EXTERNAL LINKS TO 16-BIT EMULATED HANDLERS (NE Subsystem)
  * ========================================================================= */
 extern uint16_t os2_Dos16Allocseg(CPU286_Context* ctx);
@@ -170,6 +79,10 @@ extern uint16_t os2_Dos16GetPID(CPU286_Context* ctx);
 extern uint16_t os2_Dos16BufReset(CPU286_Context* ctx);
 extern uint16_t os2_Dos16FindClose(CPU286_Context* ctx);
 extern uint16_t os2_Dos16QFSInfo(CPU286_Context* ctx);
+extern uint16_t os2_Dos16StopSession(CPU286_Context ctx);
+extern uint16_t os2_Dos16SetSession(CPU286_Context ctx);
+extern uint16_t os2_Dos16SelectSession(CPU286_Context ctx);
+extern uint16_t os2_Dos16StartSession(CPU286_Context ctx);
 
 /* =========================================================================
  * EXTERNAL LINKS TO 32-BIT EMULATED HANDLERS (LX Subsystem)
@@ -280,6 +193,10 @@ extern uint32_t os2_Dos32GiveSharedMem(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32EnterCritSec(CPU386_STATE *cpu);
 extern uint32_t os2_Dos32ExitCritSec(CPU386_STATE *cpu);
 
+extern uint32_t os2_Dos32StartSession(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SelectSession(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32SetSession(CPU386_STATE *cpu);
+extern uint32_t os2_Dos32StopSession(CPU386_STATE *cpu);
 
 /* Helper to map standard OS/2 console handles to NT native handles */
 static inline HANDLE map_os2_handle_to_nt(ULONG hFile) {
@@ -525,6 +442,10 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("DOSCALLS", 152, "DOSSCANENV",        8,  os2_Dos16ScanEnv);
         pfnRegister("DOSCALLS", 423, "DOSFLATTOSEL",      4,  os2_Dos16FlatToSel);
         pfnRegister("DOSCALLS", 424, "DOSSELTOFLAT",      4,  os2_Dos16SelToFlat);
+        pfnRegister("DOSCALLS", 693, "DOSSTOPSESSION",   8,  os2_Dos16StopSession);
+        pfnRegister("DOSCALLS", 694, "DOSSELECTSESSION", 6,  os2_Dos16SelectSession);
+        pfnRegister("DOSCALLS", 699, "DOSSETSESSION",    6,  os2_Dos16SetSession);
+        pfnRegister("DOSCALLS", 702, "DOSSTARTSESSION",  12, os2_Dos16StartSession);
 
         /* Ordinal & Name execution callback registration table for DOSCALLS 32-bits */
         pfnRegister32("DOSCALLS", 49,  "DOSGETMACHINEMODE",          os2_Dos32GetMachineMode);
@@ -621,6 +542,10 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("DOSCALLS", 418, "DOSQUERYMODFROMEIP",         os2_Dos32QueryModFromEIP);
         pfnRegister32("DOSCALLS", 425, "DOSFLATTOSEL",               os2_Dos32FlatToSel);
         pfnRegister32("DOSCALLS", 426, "DOSSELTOFLAT",               os2_Dos32SelToFlat);
+        pfnRegister32("DOSCALLS", 669, "DOSSTARTSESSION",            os2_Dos32StartSession);
+        pfnRegister32("DOSCALLS", 670, "DOSSELECTSESSION",           os2_Dos32SelectSession);
+        pfnRegister32("DOSCALLS", 671, "DOSSETSESSION",              os2_Dos32SetSession);
+        pfnRegister32("DOSCALLS", 672, "DOSSTOPSESSION",             os2_Dos32StopSession);
 
         printf("[Doscalls] Autonomous 16/32-bit Core Engine registration completed via NTDLL pipeline.\n");
         fflush(stdout);
