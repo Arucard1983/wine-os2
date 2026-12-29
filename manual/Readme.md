@@ -35,3 +35,7 @@ Welcome to the **Wine-OS/2** documentation. This manual covers building and conf
 7. **[Debugging & Crash Diagnostics (`SYS3175` / `WineDbg`)](debugging-diagnostics.md)**
    * Interpreting `SYS3175` access violation dialogs, vectored exception handling, and `WineDbg` stack traces.
    * Identifying and implementing missing ordinals via `[LX Auto-Stub]` and `[NE Auto-Stub]` logs.
+
+8. **[Hardware I/O Port Emulation (Ring 2 IOPL)](hardware-io-emulation.md)**
+	• Emulated PC/AT I/O ports (0x60/0x64 8042 keyboard, COM1/COM2 UARTs, LPT1 parallel port, and 0xFF diagnostic port).
+	• Enabling Ring 2 IOPL segments that were blocked under Microsoft's Windows NT OS/2 Subsystem.
