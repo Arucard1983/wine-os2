@@ -21,6 +21,28 @@ typedef void* (CDECL *PFN_wineos2_get_ldt_ptr)(void);
 typedef void* (CDECL *PFN_wineos2_get_syscall32_ptr)(void);
 typedef uint32_t (CDECL *PFN_wineos2_register_syscall32)(const char* mod_name, uint32_t ordinal, const char* func_name, void* thunk_ptr);
 
+#define OS2_LVB_COLS 80
+#define OS2_LVB_ROWS 25
+#define OS2_LVB_SIZE (OS2_LVB_COLS * OS2_LVB_ROWS * 2) /* 4000 bytes */
+
+static uint8_t* g_lvb_buffer = NULL;
+static uint16_t g_lvb_sel16  = 0;
+
+static void vio_ensure_lvb(void) {
+    if (!g_lvb_buffer) {
+        g_lvb_buffer = (uint8_t*)VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (g_lvb_buffer) {
+            /* Inicializa com espaços (0x20) e atributo branco sobre preto (0x07) */
+            for (int i = 0; i < OS2_LVB_SIZE; i += 2) {
+                g_lvb_buffer[i]     = 0x20;
+                g_lvb_buffer[i + 1] = 0x07;
+            }
+        }
+    }
+}
+
+
+
 /* =========================================================================
  * 32-BIT NATIVE CORES (LX Subsystem - Routes directly to Win32 Console API)
  * ========================================================================= */
@@ -82,6 +104,50 @@ APIRET CDECL os2_VioQueryFonts(PULONG plRemfonts, PVIOFONTCELLSIZE pMetrics, ULO
 
     return NO_ERROR;
 }
+
+/* VioGetBuf (#31) */
+APIRET CDECL os2_VioGetBuf(PULONG pLVB, PUSHORT pcbLVB, HVIO hvio) {
+    if (hvio != 0) return ERROR_VIO_INVALID_HANDLE;
+    if (!pLVB || !pcbLVB) return ERROR_VIO_INVALID_PARAMS;
+
+    vio_ensure_lvb();
+    if (!g_lvb_buffer) return 8; /* ERROR_NOT_ENOUGH_MEMORY */
+
+    *pLVB   = (ULONG)(uintptr_t)g_lvb_buffer;
+    *pcbLVB = OS2_LVB_SIZE;
+    return NO_ERROR;
+}
+
+/* VioShowBuf (#43) */
+APIRET CDECL os2_VioShowBuf(USHORT offLVB, USHORT cbLVB, HVIO hvio) {
+    if (hvio != 0) return ERROR_VIO_INVALID_HANDLE;
+    if (!g_lvb_buffer || offLVB >= OS2_LVB_SIZE) return NO_ERROR;
+
+    ULONG max_bytes = OS2_LVB_SIZE - offLVB;
+    ULONG len = (cbLVB > max_bytes) ? max_bytes : cbLVB;
+    if (len < 2) return NO_ERROR;
+
+    CHAR_INFO cells[OS2_LVB_COLS * OS2_LVB_ROWS];
+    int total_cells = OS2_LVB_COLS * OS2_LVB_ROWS;
+
+    for (int i = 0; i < total_cells; i++) {
+        cells[i].Char.AsciiChar = (CHAR)g_lvb_buffer[i * 2];
+        cells[i].Attributes     = (WORD)g_lvb_buffer[i * 2 + 1];
+    }
+
+    SHORT start_row = (SHORT)((offLVB / 2) / OS2_LVB_COLS);
+    SHORT end_row   = (SHORT)(((offLVB + len - 1) / 2) / OS2_LVB_COLS);
+    if (end_row >= OS2_LVB_ROWS) end_row = OS2_LVB_ROWS - 1;
+
+    COORD buf_size  = { OS2_LVB_COLS, OS2_LVB_ROWS };
+    COORD buf_coord = { 0, start_row };
+    SMALL_RECT rect = { 0, start_row, OS2_LVB_COLS - 1, end_row };
+
+    WriteConsoleOutputA(GetStdHandle(STD_OUTPUT_HANDLE), cells, buf_size, buf_coord, &rect);
+    return NO_ERROR;
+}
+
+
 
 /* =========================================================================
  * 16-BIT EMULATED CORES (NE Subsystem - Corrected Stack Offsets & Pascal Cleanup)
@@ -182,6 +248,48 @@ uint16_t os2_Vio16QueryFonts(CPU286_Context* ctx) {
     return (uint16_t)rc;
 }
 
+/* Vio16GetBuf (#31) - Pascal: (PULONG pLVB, PUSHORT pcbLVB, HVIO hvio) -> 10 bytes */
+uint16_t os2_Vio16GetBuf(CPU286_Context* ctx) {
+    uint16_t lvb_sel  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t lvb_off  = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t cb_sel   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t cb_off   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t hvio_val = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+
+    uint32_t* host_pLVB = (uint32_t*)mode16to32(lvb_sel, lvb_off);
+    uint16_t* host_pcb  = (uint16_t*)mode16to32(cb_sel, cb_off);
+    if (!host_pLVB || !host_pcb) return ERROR_VIO_INVALID_PARAMS;
+
+    ULONG flat32 = 0;
+    USHORT cb16 = 0;
+    APIRET rc = os2_VioGetBuf(&flat32, &cb16, (HVIO)hvio_val);
+    if (rc == NO_ERROR) {
+        if (g_lvb_sel16 == 0 && virtual_ldt) {
+            for (int i = 16; i < 8192; i++) {
+                if (!virtual_ldt[i].present && virtual_ldt[i].base == 0) {
+                    virtual_ldt[i].base    = (uint32_t)(uintptr_t)g_lvb_buffer;
+                    virtual_ldt[i].limit   = OS2_LVB_SIZE - 1;
+                    virtual_ldt[i].present = 1;
+                    virtual_ldt[i].type    = LDT_TYPE_SEGMENT;
+                    g_lvb_sel16 = (uint16_t)((i << 3) | 0x0007);
+                    break;
+                }
+            }
+        }
+        *host_pLVB = ((uint32_t)g_lvb_sel16 << 16); /* Far Ptr 16:16 (sel:0000) */
+        *host_pcb  = cb16;
+    }
+    return (uint16_t)rc;
+}
+
+/* Vio16ShowBuf (#43) - Pascal: (USHORT offLVB, USHORT cbLVB, HVIO hvio) -> 6 bytes */
+uint16_t os2_Vio16ShowBuf(CPU286_Context* ctx) {
+    uint16_t offLVB   = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t cbLVB    = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t hvio_val = *(uint16_t*)mode16to32(ctx->ss, ctx->sp + 0);
+    return (uint16_t)os2_VioShowBuf(offLVB, cbLVB, (HVIO)hvio_val);
+}
+
 
 /* =========================================================================
  * 32-BIT EMULATED CORES (LX Subsystem Marshalling)
@@ -208,6 +316,17 @@ uint32_t os2_Vio32QueryFonts(CPU386_STATE *cpu) {
                              args[5],
                              (HVPS)args[6]
     );
+}
+
+/* 32-bit LX Wrappers */
+uint32_t os2_Vio32GetBuf(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_VioGetBuf((PULONG)(uintptr_t)args[0], (PUSHORT)(uintptr_t)args[1], (HVIO)args[2]);
+}
+
+uint32_t os2_Vio32ShowBuf(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return os2_VioShowBuf((USHORT)args[0], (USHORT)args[1], (HVIO)args[2]);
 }
 
 /* =========================================================================
@@ -240,11 +359,16 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         /* 16-bit NE Callgates */
         pfnRegister("VIOCALLS", 19, "VIOWRTTTY",     8,  os2_Vio16WrtTTY);
         pfnRegister("VIOCALLS", 21, "VIOGETMODE",    6,  os2_Vio16GetMode);
+        pfnRegister("VIOCALLS", 31, "VIOGETBUF",     10, os2_Vio16GetBuf);
+        pfnRegister("VIOCALLS", 43, "VIOSHOWBUF",    6,  os2_Vio16ShowBuf);
         pfnRegister("VIOCALLS", 64, "VIOQUERYFONTS", 26, os2_Vio16QueryFonts);
+       
 
         /* 32-bit LX Syscalls */
         pfnRegister32("VIOCALLS", 19, "VIOWRTTTY",     os2_Vio32WrtTTY);
         pfnRegister32("VIOCALLS", 21, "VIOGETMODE",    os2_Vio32GetMode);
+        pfnRegister32("VIOCALLS", 31, "VIOGETBUF",     os2_Vio32GetBuf);
+        pfnRegister32("VIOCALLS", 43, "VIOSHOWBUF",    os2_Vio32ShowBuf);
         pfnRegister32("VIOCALLS", 64, "VIOQUERYFONTS", os2_Vio32QueryFonts);
 
         printf("[Viocalls] Autonomous 16/32-bit registration completed via runtime linking.\n");
