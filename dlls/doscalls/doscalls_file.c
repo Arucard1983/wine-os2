@@ -148,6 +148,81 @@ static APIRET convert_ffb3_to_ffb16(const PFILEFINDBUF3 src32, void* dst16_raw, 
     return NO_ERROR;
 }
 
+#define MAX_OS2_FIND_HANDLES 64
+typedef struct {
+    bool   in_use;
+    HANDLE hDir;
+    ULONG  attr_mask;
+} OS2_FIND_STATE;
+
+static OS2_FIND_STATE g_find_table[MAX_OS2_FIND_HANDLES];
+
+static void os2_store_find_attr(HANDLE hDir, ULONG attr) {
+    for (int i = 0; i < MAX_OS2_FIND_HANDLES; i++) {
+        if (!g_find_table[i].in_use) {
+            g_find_table[i].in_use    = true;
+            g_find_table[i].hDir      = hDir;
+            g_find_table[i].attr_mask = attr;
+            return;
+        }
+    }
+}
+
+static ULONG os2_get_find_attr(HANDLE hDir) {
+    for (int i = 0; i < MAX_OS2_FIND_HANDLES; i++) {
+        if (g_find_table[i].in_use && g_find_table[i].hDir == hDir) {
+            return g_find_table[i].attr_mask;
+        }
+    }
+    return 0x37; /* Default: match all standard attributes */
+}
+
+static void os2_remove_find_attr(HANDLE hDir) {
+    for (int i = 0; i < MAX_OS2_FIND_HANDLES; i++) {
+        if (g_find_table[i].in_use && g_find_table[i].hDir == hDir) {
+            g_find_table[i].in_use = false;
+            return;
+        }
+    }
+}
+
+static BOOL os2_attr_matches(ULONG file_attr, ULONG req_attr) {
+    /* No OS/2, atributos ReadOnly (0x01) e Archive (0x20) são sempre incluídos;
+     * Hidden (0x02), System (0x04) e Directory (0x10) só aparecem se pedidos em req_attr. */
+    if ((file_attr & 0x02) && !(req_attr & 0x02)) return FALSE;
+    if ((file_attr & 0x04) && !(req_attr & 0x04)) return FALSE;
+    if ((file_attr & 0x10) && !(req_attr & 0x10)) return FALSE;
+    return TRUE;
+}
+
+static void fill_ffb3_from_nt(const FILE_BOTH_DIR_INFORMATION* nt_info, PFILEFINDBUF3 os2_buf) {
+    FILETIME ft_create, ft_access, ft_write;
+    ft_create.dwLowDateTime  = nt_info->CreationTime.LowPart;
+    ft_create.dwHighDateTime = nt_info->CreationTime.HighPart;
+    ft_access.dwLowDateTime  = nt_info->LastAccessTime.LowPart;
+    ft_access.dwHighDateTime = nt_info->LastAccessTime.HighPart;
+    ft_write.dwLowDateTime   = nt_info->LastWriteTime.LowPart;
+    ft_write.dwHighDateTime  = nt_info->LastWriteTime.HighPart;
+
+    os2_filetime_to_dos(&ft_create, &os2_buf->fdateCreation,   &os2_buf->ftimeCreation);
+    os2_filetime_to_dos(&ft_access, &os2_buf->fdateLastAccess, &os2_buf->ftimeLastAccess);
+    os2_filetime_to_dos(&ft_write,  &os2_buf->fdateLastWrite,  &os2_buf->ftimeLastWrite);
+
+    os2_buf->oNextEntryOffset = 0;
+    os2_buf->attrFile         = (ULONG)(nt_info->FileAttributes & 0x37);
+    os2_buf->cbFile           = (ULONG)nt_info->EndOfFile.QuadPart;
+    os2_buf->cbFileAlloc      = (ULONG)nt_info->AllocationSize.QuadPart;
+
+    int chars = WideCharToMultiByte(CP_ACP, 0, nt_info->FileName,
+                                    (int)(nt_info->FileNameLength / sizeof(WCHAR)),
+                                    os2_buf->achName, sizeof(os2_buf->achName) - 1, NULL, NULL);
+    if (chars < 0) chars = 0;
+    os2_buf->cchName        = (UCHAR)chars;
+    os2_buf->achName[chars] = '\0';
+}
+
+
+
 /* =========================================================================
  * MAIN OS/2 API
  * ========================================================================= */
@@ -320,88 +395,146 @@ APIRET CDECL os2_DosOpen(const char* pszFileName, PULONG phFile, PULONG pulActio
                              return (status == STATUS_SUCCESS) ? NO_ERROR : 5;
                          }
 
-                         APIRET CDECL os2_DosFindFirst(const char* pszFileSpec, PULONG phDir, ULONG ulAttribute,
-                                                       PVOID pFindBuf, ULONG cbFindBuf, PULONG pcFindCount, ULONG ulInfoLevel) {
-                             HANDLE hDir = NULL;
-                             OBJECT_ATTRIBUTES oa;
-                             UNICODE_STRING us;
-                             IO_STATUS_BLOCK io_status;
-                             NTSTATUS status;
+APIRET CDECL os2_DosFindFirst(const char* pszFileSpec, PULONG phDir, ULONG ulAttribute,
+                              PVOID pFindBuf, ULONG cbFindBuf, PULONG pcFindCount, ULONG ulInfoLevel) {
+    HANDLE hDir = NULL;
+    OBJECT_ATTRIBUTES oa;
+    UNICODE_STRING us_dir;
+    UNICODE_STRING us_mask = {0};
+    ANSI_STRING ansi_mask;
+    IO_STATUS_BLOCK io_status;
+    NTSTATUS status;
 
-                             ULONG buf_size = 4096;
-                             BYTE* nt_buf = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, buf_size);
+    if (!pszFileSpec || !phDir || !pFindBuf || !pcFindCount || *pcFindCount == 0) {
+        return 87; /* ERROR_INVALID_PARAMETER */
+    }
 
-                             if (!pszFileSpec || !phDir || !pFindBuf || !pcFindCount || *pcFindCount == 0 || !nt_buf) {
-                                 if (nt_buf) RtlFreeHeap(GetProcessHeap(), 0, nt_buf);
-                                 return 87;
-                             }
+    /* 1. Separa o caminho da diretoria e a máscara de pesquisa */
+    char dir_part[MAX_PATH] = {0};
+    char mask_part[MAX_PATH] = {0};
+    lstrcpynA(dir_part, pszFileSpec, sizeof(dir_part));
+    for (size_t i = 0; dir_part[i]; i++) {
+        if (dir_part[i] == '/') dir_part[i] = '\\';
+    }
 
-                             if (!resolve_os2_path_via_wine(pszFileSpec, &oa, &us)) {
-                                 RtlFreeHeap(GetProcessHeap(), 0, nt_buf);
-                                 return 2;
-                             }
+    char* last_slash = strrchr(dir_part, '\\');
+    if (last_slash) {
+        lstrcpynA(mask_part, last_slash + 1, sizeof(mask_part));
+        if (last_slash == dir_part || (last_slash == dir_part + 2 && dir_part[1] == ':')) {
+            last_slash[1] = '\0'; /* Preserva "C:\" ou "\" */
+        } else {
+            *last_slash = '\0';
+        }
+    } else if (dir_part[0] != '\0' && dir_part[1] == ':') {
+        lstrcpynA(mask_part, dir_part + 2, sizeof(mask_part));
+        dir_part[2] = '.';
+        dir_part[3] = '\0';
+    } else {
+        lstrcpynA(mask_part, dir_part, sizeof(mask_part));
+        strcpy(dir_part, ".");
+    }
 
-                             status = NtOpenFile(&hDir, FILE_LIST_DIRECTORY | SYNCHRONIZE, &oa, &io_status,
-                                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                                 FILE_SYNCHRONOUS_IO_NONALERT | FILE_DIRECTORY_FILE);
+    if (mask_part[0] == '\0' || strcmp(mask_part, "*.*") == 0) {
+        strcpy(mask_part, "*");
+    }
 
-                             RtlFreeHeap(GetProcessHeap(), 0, us.Buffer);
-                             if (status != STATUS_SUCCESS) {
-                                 RtlFreeHeap(GetProcessHeap(), 0, nt_buf);
-                                 return 3;
-                             }
+    if (!resolve_os2_path_via_wine(dir_part, &oa, &us_dir)) {
+        return 3; /* ERROR_PATH_NOT_FOUND */
+    }
 
-                             status = NtQueryDirectoryFile(hDir, NULL, NULL, NULL, &io_status, nt_buf, buf_size,
-                                                           FileBothDirectoryInformation, TRUE, NULL, TRUE);
+    status = NtOpenFile(&hDir, FILE_LIST_DIRECTORY | SYNCHRONIZE, &oa, &io_status,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        FILE_SYNCHRONOUS_IO_NONALERT | FILE_DIRECTORY_FILE);
+    RtlFreeHeap(GetProcessHeap(), 0, us_dir.Buffer);
 
-                             if (status == STATUS_SUCCESS) {
-                                 FILE_BOTH_DIR_INFORMATION* nt_info = (FILE_BOTH_DIR_INFORMATION*)nt_buf;
-                                 PFILEFINDBUF3 os2_buf = (PFILEFINDBUF3)pFindBuf;
+    if (status != STATUS_SUCCESS) {
+        return 3; /* ERROR_PATH_NOT_FOUND */
+    }
 
-                                 /* FIX: Removed invalid cbList field assignment to match true FILEFINDBUF3 canonical layout definitions */
-                                 os2_buf->attrFile = (ULONG)nt_info->FileAttributes;
-                                 os2_buf->cbFile = (ULONG)nt_info->EndOfFile.QuadPart;
-                                 os2_buf->cchName = (UCHAR)(nt_info->FileNameLength / sizeof(WCHAR));
+    RtlInitAnsiString(&ansi_mask, mask_part);
+    if (RtlAnsiStringToUnicodeString(&us_mask, &ansi_mask, TRUE) != STATUS_SUCCESS) {
+        NtClose(hDir);
+        return 8;
+    }
 
-                                 WideCharToMultiByte(CP_ACP, 0, nt_info->FileName, os2_buf->cchName,
-                                                     os2_buf->achName, sizeof(os2_buf->achName), NULL, NULL);
-                                 os2_buf->achName[os2_buf->cchName] = '\0';
-                                 *phDir = (ULONG)(uintptr_t)hDir;
-                                 *pcFindCount = 1;
-                                 RtlFreeHeap(GetProcessHeap(), 0, nt_buf);
-                                 return NO_ERROR;
-                             }
-                             NtClose(hDir);
-                             RtlFreeHeap(GetProcessHeap(), 0, nt_buf);
-                             return 18;
-                                                       }
-                                                       APIRET CDECL os2_DosFindNext(ULONG hDir, PVOID pFindBuf, ULONG cbFindBuf, PULONG pcFindCount) {
-                                                           IO_STATUS_BLOCK io_status;
-                                                           ULONG buf_size = 4096;
-                                                           BYTE* nt_buf = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, buf_size);
-                                                           NTSTATUS status;
-                                                           if (!pFindBuf || !pcFindCount || *pcFindCount == 0 || !nt_buf) {
-                                                               if (nt_buf) RtlFreeHeap(GetProcessHeap(), 0, nt_buf);
-                                                               return 87;
-                                                           }
-                                                           status = NtQueryDirectoryFile((HANDLE)(uintptr_t)hDir, NULL, NULL, NULL, &io_status, nt_buf,
-                                                                                         buf_size, FileBothDirectoryInformation, TRUE, NULL, FALSE);
-                                                           if (status == STATUS_SUCCESS) {
-                                                               FILE_BOTH_DIR_INFORMATION* nt_info = (FILE_BOTH_DIR_INFORMATION*)nt_buf;
-                                                               PFILEFINDBUF3 os2_buf = (PFILEFINDBUF3)pFindBuf;
-                                                               os2_buf->attrFile = (ULONG)nt_info->FileAttributes;
-                                                               os2_buf->cbFile = (ULONG)nt_info->EndOfFile.QuadPart;
-                                                               os2_buf->cchName = (UCHAR)(nt_info->FileNameLength / sizeof(WCHAR));
-                                                               WideCharToMultiByte(CP_ACP, 0, nt_info->FileName, os2_buf->cchName,
-                                                                                   os2_buf->achName, sizeof(os2_buf->achName), NULL, NULL);
-                                                               os2_buf->achName[os2_buf->cchName] = '\0';
-                                                               *pcFindCount = 1;
-                                                               RtlFreeHeap(GetProcessHeap(), 0, nt_buf);
-                                                               return NO_ERROR;
-                                                           }
-                                                           RtlFreeHeap(GetProcessHeap(), 0, nt_buf);
-                                                           return 18;
-                                                       }
+    ULONG buf_size = 4096;
+    BYTE* nt_buf = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, buf_size);
+    if (!nt_buf) {
+        RtlFreeUnicodeString(&us_mask);
+        NtClose(hDir);
+        return 8;
+    }
+
+    BOOLEAN restart = TRUE;
+    while (1) {
+        status = NtQueryDirectoryFile(hDir, NULL, NULL, NULL, &io_status, nt_buf, buf_size,
+                                      FileBothDirectoryInformation, TRUE, &us_mask, restart);
+        restart = FALSE;
+
+        if (status != STATUS_SUCCESS) {
+            break;
+        }
+
+        FILE_BOTH_DIR_INFORMATION* nt_info = (FILE_BOTH_DIR_INFORMATION*)nt_buf;
+        if (os2_attr_matches(nt_info->FileAttributes, ulAttribute)) {
+            PFILEFINDBUF3 os2_buf = (PFILEFINDBUF3)pFindBuf;
+            memset(os2_buf, 0, sizeof(FILEFINDBUF3));
+            fill_ffb3_from_nt(nt_info, os2_buf);
+
+            os2_store_find_attr(hDir, ulAttribute);
+            *phDir = (ULONG)(uintptr_t)hDir;
+            *pcFindCount = 1;
+
+            RtlFreeUnicodeString(&us_mask);
+            RtlFreeHeap(GetProcessHeap(), 0, nt_buf);
+            return NO_ERROR;
+        }
+    }
+
+    RtlFreeUnicodeString(&us_mask);
+    RtlFreeHeap(GetProcessHeap(), 0, nt_buf);
+    NtClose(hDir);
+    return 18; /* ERROR_NO_MORE_FILES */
+}
+
+APIRET CDECL os2_DosFindNext(ULONG hDir, PVOID pFindBuf, ULONG cbFindBuf, PULONG pcFindCount) {
+    IO_STATUS_BLOCK io_status;
+    ULONG buf_size = 4096;
+    HANDLE nt_dir = (HANDLE)(uintptr_t)hDir;
+
+    if (!pFindBuf || !pcFindCount || *pcFindCount == 0) {
+        return 87;
+    }
+
+    BYTE* nt_buf = RtlAllocateHeap(GetProcessHeap(), HEAP_ZERO_MEMORY, buf_size);
+    if (!nt_buf) return 8;
+
+    ULONG req_attr = os2_get_find_attr(nt_dir);
+
+    while (1) {
+        NTSTATUS status = NtQueryDirectoryFile(nt_dir, NULL, NULL, NULL, &io_status, nt_buf,
+                                               buf_size, FileBothDirectoryInformation, TRUE, NULL, FALSE);
+        if (status != STATUS_SUCCESS) {
+            break;
+        }
+
+        FILE_BOTH_DIR_INFORMATION* nt_info = (FILE_BOTH_DIR_INFORMATION*)nt_buf;
+        if (os2_attr_matches(nt_info->FileAttributes, req_attr)) {
+            PFILEFINDBUF3 os2_buf = (PFILEFINDBUF3)pFindBuf;
+            memset(os2_buf, 0, sizeof(FILEFINDBUF3));
+            fill_ffb3_from_nt(nt_info, os2_buf);
+
+            *pcFindCount = 1;
+            RtlFreeHeap(GetProcessHeap(), 0, nt_buf);
+            return NO_ERROR;
+        }
+    }
+
+    RtlFreeHeap(GetProcessHeap(), 0, nt_buf);
+    return 18; /* ERROR_NO_MORE_FILES */
+}
+
+                        
                                                        APIRET CDECL os2_DosSetFilePtr(ULONG hFile, LONG ib, ULONG method, PULONG ibActual) {
                                                            IO_STATUS_BLOCK io_status;
                                                            NTSTATUS status;
@@ -641,6 +774,7 @@ APIRET CDECL os2_DosQueryPathInfo(const char* pszPathName, ULONG ulInfoLevel,
 /* DosFindClose (#263) */
 APIRET CDECL os2_DosFindClose(ULONG hDir) {
     if (!hDir || hDir == 0xFFFFFFFFU) return 6; /* ERROR_INVALID_HANDLE */
+        os2_remove_find_attr((HANDLE)(uintptr_t)hDir);
         NTSTATUS status = NtClose((HANDLE)(uintptr_t)hDir);
     return (status == STATUS_SUCCESS) ? NO_ERROR : 6;
 }
