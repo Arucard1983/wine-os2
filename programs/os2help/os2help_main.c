@@ -13,7 +13,7 @@
 #include "wineos2_msgdb.h"
 
 /* =========================================================================
- * OS/2 .MSG FILE PARSER (\xFFMKGMSG)
+ * OS/2 .MSG FILE PARSER (\xFFMKMSGF)
  * ========================================================================= */
 
 static BOOL lookup_os2_message(const char *msg_file, uint32_t msg_id,
@@ -36,15 +36,17 @@ static BOOL lookup_os2_message(const char *msg_file, uint32_t msg_id,
         return FALSE;
     }
 
-    /* Validate magic header: 0xFF "MKGMSG" */
-    if (hdr[0] != 0xFF || memcmp(&hdr[1], "MKGMSG", 6) != 0) {
+    /* Validate magic header: 0xFF "MKMSGF\0" */
+    if (hdr[0] != 0xFF || memcmp(&hdr[1], "MKMSGF", 6) != 0) {
         fclose(f);
         return FALSE;
     }
 
-    uint16_t num_msgs  = *(const uint16_t *)&hdr[10];
-    uint16_t first_msg = *(const uint16_t *)&hdr[12];
-    uint8_t  is_16bit  = hdr[14]; /* 1 = 16-bit offsets, 0 = 32-bit offsets */
+    uint16_t num_msgs  = *(const uint16_t *)&hdr[11];
+    uint16_t first_msg = *(const uint16_t *)&hdr[13];
+    uint8_t  is_16bit  = hdr[15]; /* 1 = 16-bit offsets, 0 = 32-bit offsets */
+    uint16_t version   = *(const uint16_t *)&hdr[16];
+    uint16_t table_off = (version >= 2) ? *(const uint16_t *)&hdr[18] : 32;
 
     if (msg_id < first_msg || msg_id >= (uint32_t)(first_msg + num_msgs)) {
         fclose(f);
@@ -56,7 +58,7 @@ static BOOL lookup_os2_message(const char *msg_file, uint32_t msg_id,
     uint32_t next_offset = 0;
 
     if (is_16bit) {
-        fseek(f, 32 + (idx * 2), SEEK_SET);
+        fseek(f, table_off + (idx * 2), SEEK_SET);
         uint16_t off16 = 0, next16 = 0;
         if (fread(&off16, 2, 1, f) != 1) { fclose(f); return FALSE; }
         msg_offset = off16;
@@ -64,7 +66,7 @@ static BOOL lookup_os2_message(const char *msg_file, uint32_t msg_id,
             next_offset = next16;
         }
     } else {
-        fseek(f, 32 + (idx * 4), SEEK_SET);
+        fseek(f, table_off + (idx * 4), SEEK_SET);
         if (fread(&msg_offset, 4, 1, f) != 1) { fclose(f); return FALSE; }
         if (idx + 1 < num_msgs && fread(&next_offset, 4, 1, f) == 1) {
             /* next_offset loaded */
@@ -90,6 +92,7 @@ static BOOL lookup_os2_message(const char *msg_file, uint32_t msg_id,
     fclose(f);
     return (read_len > 0);
 }
+
 
 static void format_and_print_msg(const char *raw, char **params, int param_count) {
     for (size_t i = 0; raw[i] != '\0'; i++) {
