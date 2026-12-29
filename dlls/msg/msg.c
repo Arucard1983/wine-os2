@@ -34,8 +34,10 @@ typedef uint32_t (CDECL *PFN_wineos2_register_syscall32)(const char* mod_name, u
  * INTERNAL HELPER: OS/2 .MSG FILE PARSER & %1..%9 SUBSTITUTION ENGINE
  * ========================================================================= */
 
-/* Attempts to extract raw message text from an IBM OS/2 .MSG file (\xFFMKGMSG) */
-static BOOL msg_lookup_in_file(const char* filename, ULONG msg_id, char* out_raw, size_t max_out) {
+/* Extracts raw message text and component prefix from an IBM OS/2 .MSG file (\xFFMKMSGF) */
+static BOOL msg_lookup_in_file(const char* filename, ULONG msg_id,
+                               char* out_comp, char* out_type,
+                               char* out_raw, size_t max_out) {
     char full_path[MAX_PATH];
     if (!filename || !out_raw || max_out == 0) return FALSE;
 
@@ -54,15 +56,22 @@ static BOOL msg_lookup_in_file(const char* filename, ULONG msg_id, char* out_raw
         return FALSE;
     }
 
-    /* Check OS/2 Message File signature: 0xFF "MKGMSG" */
-    if (hdr[0] != 0xFF || memcmp(&hdr[1], "MKGMSG", 6) != 0) {
+    /* Official OS/2 Message File signature: 0xFF "MKMSGF\0" */
+    if (hdr[0] != 0xFF || memcmp(&hdr[1], "MKMSGF", 6) != 0) {
         fclose(f);
         return FALSE;
     }
 
-    uint16_t num_msgs  = *(uint16_t*)&hdr[10];
-    uint16_t first_msg = *(uint16_t*)&hdr[12];
-    uint8_t  is_16bit  = hdr[14]; /* 0 = 32-bit offsets, 1 = 16-bit offsets */
+    if (out_comp) {
+        memcpy(out_comp, &hdr[8], 3);
+        out_comp[3] = '\0';
+    }
+
+    uint16_t num_msgs   = *(uint16_t*)&hdr[11];
+    uint16_t first_msg  = *(uint16_t*)&hdr[13];
+    uint8_t  is_16bit   = hdr[15]; /* 0 = 32-bit offsets, 1 = 16-bit offsets */
+    uint16_t version    = *(uint16_t*)&hdr[16];
+    uint16_t table_off  = (version >= 2) ? *(uint16_t*)&hdr[18] : 32;
 
     if (msg_id < first_msg || msg_id >= (ULONG)(first_msg + num_msgs)) {
         fclose(f);
@@ -74,7 +83,7 @@ static BOOL msg_lookup_in_file(const char* filename, ULONG msg_id, char* out_raw
     uint32_t next_offset = 0;
 
     if (is_16bit) {
-        fseek(f, 32 + (idx * 2), SEEK_SET);
+        fseek(f, table_off + (idx * 2), SEEK_SET);
         uint16_t off16 = 0, next16 = 0;
         if (fread(&off16, 2, 1, f) != 1) { fclose(f); return FALSE; }
         msg_offset = off16;
@@ -82,7 +91,7 @@ static BOOL msg_lookup_in_file(const char* filename, ULONG msg_id, char* out_raw
             next_offset = next16;
         }
     } else {
-        fseek(f, 32 + (idx * 4), SEEK_SET);
+        fseek(f, table_off + (idx * 4), SEEK_SET);
         if (fread(&msg_offset, 4, 1, f) != 1) { fclose(f); return FALSE; }
         if (idx + 1 < num_msgs && fread(&next_offset, 4, 1, f) == 1) {
             /* next_offset loaded */
@@ -95,6 +104,7 @@ static BOOL msg_lookup_in_file(const char* filename, ULONG msg_id, char* out_raw
         fclose(f);
         return FALSE;
     }
+    if (out_type) *out_type = type_char;
 
     size_t to_read = max_out - 1;
     if (next_offset > msg_offset + 1) {
@@ -153,24 +163,33 @@ static ULONG msg_format_insert(const char* src_msg, ULONG src_len,
                                    *pcbMsg = written;
                                    if (written < cbBuf) pBuf[written] = '\0';
                                    return NO_ERROR;
-                                                                 }
+                              }
 
-                                                                 /* DosTrueMessage(#6) */
-                                                                 APIRET CDECL os2_DosTrueGetMessage(char** pTable, ULONG cTable, PBYTE pBuf, ULONG cbBuf,
-                                                                                                ULONG msgnumber, const char* pszFileName, PULONG pcbMsg) {
-        if (!pBuf || cbBuf == 0 || !pcbMsg) return 87;
-        if (cTable > 9) return ERROR_MR_INV_IVCOUNT;
+ /* DosTrueGetMessage (#6) */
+APIRET CDECL os2_DosTrueGetMessage(char** pTable, ULONG cTable, PBYTE pBuf, ULONG cbBuf,
+                                   ULONG msgnumber, const char* pszFileName, PULONG pcbMsg) {
+    if (!pBuf || cbBuf == 0 || !pcbMsg) return 87;
+    if (cTable > 9) return ERROR_MR_INV_IVCOUNT;
 
-        char raw_msg[1024] = {0};
+    char comp[4] = "SYS";
+    char msg_type = 'E';
+    char file_text[1024] = {0};
+    char raw_msg[1100] = {0};
 
-                                                                     if (!msg_lookup_in_file(pszFileName, msgnumber, raw_msg, sizeof(raw_msg))) {
+    if (msg_lookup_in_file(pszFileName, msgnumber, comp, &msg_type, file_text, sizeof(file_text))) {
+        /* OS/2 prepends "SYS0002: " for Error/Warning/Info messages (types E, W, I) */
+        if (msg_type == 'E' || msg_type == 'W' || msg_type == 'I') {
+            snprintf(raw_msg, sizeof(raw_msg), "%s%04lu: %s", comp, msgnumber, file_text);
+        } else {
+            lstrcpynA(raw_msg, file_text, sizeof(raw_msg));
+        }
+    } else {
         const OS2_BUILTIN_MSG *builtin = os2_lookup_builtin_msg("SYS", msgnumber);
         if (builtin) {
             lstrcpynA(raw_msg, builtin->short_msg, sizeof(raw_msg));
         } else {
             int pos = snprintf(raw_msg, sizeof(raw_msg), "SYS%04lu: ", msgnumber);
-            ULONG max_args = (cTable > 16) ? 16 : cTable;
-            for (ULONG i = 0; i < max_args && pos < (int)sizeof(raw_msg) - 16; i++) {
+            for (ULONG i = 0; i < cTable && pos < (int)sizeof(raw_msg) - 16; i++) {
                 if (pTable && pTable[i]) {
                     pos += snprintf(raw_msg + pos, sizeof(raw_msg) - pos, "[%lu]=%s ", i + 1, pTable[i]);
                 }
@@ -179,14 +198,16 @@ static ULONG msg_format_insert(const char* src_msg, ULONG src_len,
         }
     }
 
-                                                                     ULONG written = msg_format_insert(raw_msg, (ULONG)strlen(raw_msg), pTable, cTable, pBuf, cbBuf);
-                                                                     *pcbMsg = written;
-                                                                     if (written < cbBuf) pBuf[written] = '\0';
+    ULONG written = msg_format_insert(raw_msg, (ULONG)strlen(raw_msg), pTable, cTable, pBuf, cbBuf);
+    *pcbMsg = written;
+    if (written < cbBuf) pBuf[written] = '\0';
 
-                                                                     return NO_ERROR;
-                                                                                                }
+    return NO_ERROR;
+}
 
-                                                                                                /* DosPutMessage (#6) */
+                                                                 
+
+                                                                                                /* DosPutMessage (#4) */
                                                                                                 APIRET CDECL os2_DosPutMessage(ULONG hFile, ULONG cbMsg, PBYTE pBuf) {
                                                                                                     if (!pBuf && cbMsg > 0) return 87;
                                                                                                     if (cbMsg == 0) return NO_ERROR;
