@@ -276,10 +276,10 @@ uint16_t os2_Dos16Allocseg(CPU286_Context* ctx) {
 
         ULONG real_size = (cbSize == 0) ? 65536 : cbSize;
 
-    /* Allocate full 64KB virtual region so future DosReallocSeg never moves base pointer */
-    void* seg_alloc = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    /* Allocate full 64KB virtual region, plus a 4kb guard, so future DosReallocSeg never moves base pointer */
+    void* seg_alloc = VirtualAlloc(NULL, 0x11000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!seg_alloc) return 8; /* ERROR_NOT_ENOUGH_MEMORY */
-        memset(seg_alloc, 0, 0x10000);
+        memset(seg_alloc, 0, 0x11000);
 
     uint16_t selector = allocate_ldt_entry(seg_alloc, real_size);
     if (selector == 0) {
