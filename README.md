@@ -1,206 +1,139 @@
-## INTRODUCTION
+# Wine (OS/2 Subsystem Fork)
 
-Wine is a program which allows running Microsoft Windows programs
-(including Windows 3.x, Win32, and Win64 executables) on Unix.
-It consists of a program loader which loads and executes a Microsoft
-Windows binary, and a library (called Winelib) that implements Windows
-API calls using their Unix, X11 or Mac equivalents.  The library may also
-be used for porting Windows code into native Unix executables.
+## Introduction
 
-Wine is free software, released under the GNU LGPL; see the file
-LICENSE for the details.
+Wine is a program which allows running Microsoft Windows programs (including Windows 3.x, Win32, and Win64 executables) on Unix. It consists of a program loader which loads and executes a Microsoft Windows binary, and a library (called Winelib) that implements Windows API calls using their Unix, X11, or Mac equivalents. The library may also be used for porting Windows code into native Unix executables.
 
-## WINE-OS2 INTRODUCTION
+Wine is free software, released under the GNU LGPL; see the file `LICENSE` for details.
 
-This fork is designed to add support to OS/2 Applications inspired by the historical implementation of the OS/2 Subsystem for Windows NT, which was limited to OS/2 1.x character mode programs.
-An additional Presentation Manager Add-On for Windows NT was also released by Microsoft only to add an incomplete version of PM from OS/2 1.3, to run some graphical programs.
-This means in practical terms, that any OS/2 program to run will use an anchor program (called wineos2.exe) to load the NE/LX executable and pass the Environment Setup.
-Like the original NT subsystem, all virtual OS/2 configuration will be stored on Wine's Registry, instead config.sys or os2.ini or os2sys.ini.
-To avoid reinvent the wheel (like similar projects like OS2Free or 2ine), Wine's own Win32 API foundation will be used to implement the OS/2 user space API.
+---
 
-- MILESTONE 1, 2: Core 286/386 emulators (done, bugs may occur)
-Apart of 286 and 386 emulators, the most important component apart of wineos2.exe, is DOSCALLS that was implemented from NTDLL from Wine codebase.
+## Wine-OS2 Introduction
 
-- MILESTONE 3: Core Console API (realworld subset almost completed)
-Then several system dlls like NLS, VIOCALLS, MOUCALLS, KBDCALLS for Core console API was made with Win32 API. This includes a CP/M emulator for OS/2 1.1, or Fortran 77 code.
+This fork adds support for OS/2 applications, inspired by the historical OS/2 Subsystem for Windows NT. Rather than reinventing the wheel, it uses Wine's own Win32/NTAPI foundation to implement the OS/2 user-space API, storing virtual OS/2 configuration in Wine's Registry instead of `config.sys` or `.ini` files.
 
-- MILESTONE 4: Presentation Manager (In Progress)
-Finally, just during Wine 12.0-RC, was possible to preview Presentation Manager using GDI32, USER32, KERNEL32 and other potential dlls from Wine itself. The original vision to OS/2 programs running as normal Linux Desktop program (under Wine metrics) was proven to be feasible. However only some real simple Hobbes Archive programs started to run. Errors and crashes will happen.
+OS/2 executables (16-bit NE and 32-bit LX) run through an anchor program (`wineos2.exe`) using a custom 286 Ring 3 emulator and a hybrid 386 emulator. Because it shares Wine's architecture, MDOS and Win-OS/2 support are inherent, allowing OS/2 and Windows programs to interoperate.
 
-To avoid the chaotic 16-bit and 32-bit API mixing, and the limitations of real GDT/LDT manipulation to run 16-bits code on modern CPU, an optimized 286 Ring 3 emulator with callgates thunks will run the 16-bit code and forward to master API functions. With this setup, 16-bit programs can multitask using native NTAPI threads and semaphores and an instance of 286 emulator for each thread, and have their own LDT in software with 8192 selectors. Each selector can be assigned to a 64 kb block of RAM, or a callgate to an ordinal of a system DLL. However, due to this scheme, it is highly unlikely that a single 16-bit could handle up to 512 MB of RAM. Nevertheless the first 16 selectors are softblocked to be used by Real Mode RAM areas, that in this subsystem is just a set of read-only array blocks with zeroes.  
+### Project Status & Milestones
 
+* **Milestone 1 & 2 (Done):** Core 286/386 emulators and `DOSCALLS` implementation over `NTDLL` *(bugs may occur)*.
+* **Milestone 3 (Almost Complete):** Core Console API (`NLS`, `VIOCALLS`, `MOUCALLS`, `KBDCALLS`), including a CP/M emulator for OS/2 1.1.
+* **Milestone 4 (In Progress):** Presentation Manager preview built on Wine's `GDI32`, `USER32`, and `KERNEL32`. Basic Hobbes Archive apps run, though crashes are expected.
+* **Milestone 5 (Early Stages):** Networking, printing, REXX support, and Multimedia (MMPM/2, DIVE, OpenGL via Wine's DirectX).
 
-By other hand, 32-bits LX apps run under a hybrid 386 emulator where some critical opcodes are emulated, and switched to native execution using NTDLL functions (NtContinue), with OS/2 structures por TIB, PIB over SEH. When the program starts, makes a syscall, start a thread or call a 16-bit routine (not yet implemented), the 386 emulator uses an interruption and switch to opcodes, and then uses trampolines functions using Nt* functions. Then the 32-bit wine-thunks and called, the arguments are processed inside the DLL, and then call the canonical API function. Some functions like DosCreateThread uses several specialized functions, since on LX the loader starts a new thread to the program at startup. NE programs will start a thread when requested by the Dos16CreateThread only.
+> **Note:** For deep technical architecture details, please see the **OS/2 Manual** (`manual/Readme.md`).
 
-The final steps, should be dedicated to bridge Network, Printing, System Administrations, REXX, and etc, using Wine infrastructure, and an open-source implementation of REXX.
-Additional features after Presentation Manager such as Multimedia, such as MMPM/2, DIVE, RAGE and OpenGL, will be dedicated at the end, where Wine's DirectX will be used as a foundation.
-Also by using the Wine foundation, it is expected that a OS/2 program will call a Windows program, and vice-versa. There's no need to implement the MDOS or Win-OS/2 since their functionality is now inherent.
+---
 
-## BONUS: POSIX SUBSYSTEM
+## Bonus: POSIX Subsystem
 
-The project also adds a quick implementation of the POSIX subsystem, made with the posix.exe program and native unixcall.so, to run host (macOS, Linux, BSD) programs inside Wine. 
-For example to run ls inside Wine, just run wine cmd, and then:
-```
+This fork also includes a lightweight POSIX subsystem (`posix.exe` and `unixcall.so`) to run host (Linux, macOS, BSD) binaries inside Wine. 
+
+Example inside `wine cmd`:
+
+```cmd
 wine posix --keep-wine-env "Z:\usr\bin\ls" -la
 ```
 
-## QUICK START
+---
 
-From the top-level directory of the Wine source (which contains this file),
-run:
+## Quick Start
 
-```
+From the top-level directory of the Wine source (which contains this file), run:
+
+```bash
 ./configure
 make
 ```
 
 Then either install Wine:
 
-```
+```bash
 make install
 ```
 
 Or run Wine directly from the build directory:
 
-```
+```bash
 ./wine notepad
 ```
 
-Run programs as `wine program`. For more information and problem
-resolution, read the rest of this file, the Wine man page, and
-especially the wealth of information found at https://www.winehq.org.
+Run programs as `wine program`. For more information and problem resolution, read the rest of this file, the Wine man page, and [WineHQ](https://winehq.org).
 
-## QUICK START (OS/2)
-Please read the manual at **[Quick Start Guide](manual/quickstart.md)**
+### Quick Start (OS/2)
 
-## REQUIREMENTS
+Please refer to the Quick Start section in the **OS/2 Manual** (`manual/quickstart.md`).
+
+---
+
+## Requirements
 
 To compile and run Wine, you must have one of the following:
 
-- Linux version 2.6.22 or later
-- FreeBSD 12.4 or later
-- Solaris x86 9 or later
-- NetBSD-current
-- macOS 10.15 or later (for x86_64), or macOS 27 (for ARM64)
+* **Linux:** version 2.6.22 or later
+* **FreeBSD:** 12.4 or later
+* **Solaris x86:** 9 or later
+* **NetBSD:** current
+* **macOS:** 10.15 or later (`x86_64`), or macOS 27 (`ARM64`)
 
-As Wine requires kernel-level thread support to run, only the operating
-systems mentioned above are supported.  Other operating systems which
-support kernel threads may be supported in the future.
+As Wine requires kernel-level thread support to run, only the operating systems mentioned above are supported.
 
-**FreeBSD info**:
-  See https://wiki.freebsd.org/Wine for more information.
+* **FreeBSD info:** See the [FreeBSD Wine Wiki](https://freebsd.org) for more information.
+* **Solaris info:** Build with the GNU toolchain (`gcc`, `gas`, etc.). Recompiling `gcc` or symlinking `cc`, `as`, and `ld` to GNU tools may be necessary.
+* **NetBSD info:** Ensure `USER_LDT`, `SYSVSHM`, `SYSVSEM`, and `SYSVMSG` options are enabled in your kernel.
+* **macOS info:** Requires Xcode / Command Line Tools or Apple `cctools`.
+* **Supported file systems:** Native Unix file systems are recommended. Compatibility issues may occur over Samba or NTFS.
+* **Basic requirements:** X11 development headers (`xorg-dev` on Debian, `libX11-devel` on Red Hat), GNU `make`, `flex` (2.5.33+), and `bison`.
+* **Optional support libraries:** `./configure` will notify you of missing optional libraries. See [Building Wine](https://winehq.org) for package hints *(32-bit versions are required on 64-bit platforms)*.
 
-**Solaris info**:
-  You will most likely need to build Wine with the GNU toolchain
-  (gcc, gas, etc.). Warning : installing gas does *not* ensure that it
-  will be used by gcc. Recompiling gcc after installing gas or
-  symlinking cc, as and ld to the gnu tools is said to be necessary.
+---
 
-**NetBSD info**:
-  Make sure you have the USER_LDT, SYSVSHM, SYSVSEM, and SYSVMSG options
-  turned on in your kernel.
+## Compilation
 
-**macOS info**:
-  You need Xcode/Xcode Command Line Tools or Apple cctools.
+To build Wine, run:
 
-**Supported file systems**:
-  Wine should run on most file systems. A few compatibility problems
-  have also been reported using files accessed through Samba. Also,
-  NTFS does not provide all the file system features needed by some
-  applications.  Using a native Unix file system is recommended.
-
-**Basic requirements**:
-  You need to have the X11 development include files installed
-  (called xorg-dev in Debian and libX11-devel in Red Hat).
-  Of course you also need make (most likely GNU make).
-  You also need flex version 2.5.33 or later and bison.
-
-**Optional support libraries**:
-  Configure will display notices when optional libraries are not found
-  on your system. See https://gitlab.winehq.org/wine/wine/-/wikis/Building-Wine
-  for hints about the packages you should install. On 64-bit
-  platforms, you have to make sure to install the 32-bit versions of
-  these libraries.
-
-
-## COMPILATION
-
-To build Wine, do:
-
-```
+```bash
 ./configure
 make
 ```
 
-This will build the program "wine" and numerous support libraries/binaries.
-The program "wine" will load and run Windows executables.
-The library "libwine" ("Winelib") can be used to compile and link
-Windows source code under Unix.
+To see compile configuration options, run:
 
-To see compile configuration options, do `./configure --help`.
-
-For more information, see https://gitlab.winehq.org/wine/wine/-/wikis/Building-Wine
-
-
-## SETUP
-
-Once Wine has been built correctly, you can do `make install`; this
-will install the wine executable and libraries, the Wine man page, and
-other needed files.
-
-Don't forget to uninstall any conflicting previous Wine installation
-first.  Try either `dpkg -r wine` or `rpm -e wine` or `make uninstall`
-before installing.
-
-Once installed, you can run the `winecfg` configuration tool. See the
-Support area at https://www.winehq.org/ for configuration hints.
-
-
-## RUNNING PROGRAMS
-
-When invoking Wine, you may specify the entire path to the executable,
-or a filename only.
-
-For example, to run Notepad:
-
-```
-wine notepad            (using the search Path as specified in
-wine notepad.exe         the registry to locate the file)
-
-wine c:\\windows\\notepad.exe      (using DOS filename syntax)
-
-wine ~/.wine/drive_c/windows/notepad.exe  (using Unix filename syntax)
-
-wine notepad.exe readme.txt          (calling program with parameters)
+```bash
+./configure --help
 ```
 
-Wine is not perfect, so some programs may crash. If that happens you
-will get a crash log that you should attach to your report when filing
-a bug.
+---
 
-## RUNNING OS/2 PROGRAMS
+## Setup
 
-Read the manual in **[Manual](manual/readme.md)** for further information
+Once built, run `make install` *(uninstall any conflicting previous Wine version first via `dpkg -r wine`, `rpm -e wine`, or `make uninstall`)*. You can then run `winecfg` to configure Wine.
 
-## GETTING MORE INFORMATION
+---
 
-- **WWW**: A great deal of information about Wine is available from WineHQ at
-	https://www.winehq.org/ : various Wine Guides, application database,
-	bug tracking. This is probably the best starting point.
+## Running Programs
 
-- **FAQ**: The Wine FAQ is located at https://gitlab.winehq.org/wine/wine/-/wikis/FAQ
+You may specify the full path or just the executable filename:
 
-- **Wiki**: The Wine Wiki is located at https://gitlab.winehq.org/wine/wine/-/wikis/
+```bash
+wine notepad                               # Uses Registry search Path
+wine c:\\windows\\notepad.exe              # DOS syntax
+wine ~/.wine/drive_c/windows/notepad.exe   # Unix syntax
+wine notepad.exe readme.txt                # With parameters
+```
 
-- **Gitlab**: Wine development is hosted at https://gitlab.winehq.org
+### Running OS/2 Programs
 
-- **Mailing lists**:
-	There are several mailing lists for Wine users and developers; see
-	https://gitlab.winehq.org/wine/wine/-/wikis/Forums for more
-	information.
+Please read the **OS/2 Manual** (`manual/Readme.md`) for usage instructions and environment setup.
 
-- **Bugs**: Report bugs to Wine Bugzilla at https://bugs.winehq.org
-	Please search the bugzilla database to check whether your
-	problem is already known or fixed before posting a bug report.
+---
 
-- **IRC**: Online help is available at channel `#WineHQ` on irc.libera.chat.
+## Getting More Information
+
+* **WWW:** [WineHQ Official Site](https://winehq.org)
+* **FAQ:** [Wine FAQ](https://winehq.org)
+* **Wiki:** [Wine Wiki](https://winehq.org)
+* **GitLab:** [Wine GitLab Repository](https://winehq.org)
+* **Mailing Lists:** [Wine Forums & Lists](https://winehq.org)
+* **Bugs (Upstream Wine):** [Wine Bugzilla](https://winehq.org)
+* **IRC:** `#WineHQ` on `irc.libera.chat`
