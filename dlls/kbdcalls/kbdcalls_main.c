@@ -28,28 +28,63 @@ typedef uint32_t (CDECL *PFN_wineos2_register_syscall32)(const char* mod_name, u
 APIRET CDECL os2_KbdCharIn(PKBDKEYINFO pkbci, ULONG fWait, HKBD hkbd) {
     HANDLE hInput = GetStdHandle(STD_INPUT_HANDLE);
     INPUT_RECORD ir;
-    DWORD read;
+    DWORD read = 0;
 
     if (hkbd != 0) return 439; /* ERROR_KBD_INVALID_HANDLE */
     if (!pkbci) return 87;     /* ERROR_INVALID_PARAMETER */
 
     memset(pkbci, 0, sizeof(KBDKEYINFO));
 
+    /* Garante modo raw (sem buffer de linha nem eco automático) para leitura tecla a tecla */
+    DWORD orig_mode = 0;
+    if (GetConsoleMode(hInput, &orig_mode) && (orig_mode & (ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT))) {
+        SetConsoleMode(hInput, orig_mode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT));
+    }
+
     while (1) {
-        if (fWait == 0) {
+        /* OS/2 KbdCharIn: IO_WAIT = 0 (bloqueante), IO_NOWAIT = 1 (não bloqueante) */
+        if (fWait == 1) {
             DWORD events = 0;
-            GetNumberOfConsoleInputEvents(hInput, &events);
+            while (PeekConsoleInputA(hInput, &ir, 1, &events) && events > 0) {
+                if (ir.EventType == KEY_EVENT && ir.Event.KeyEvent.bKeyDown &&
+                    ir.Event.KeyEvent.wVirtualKeyCode != VK_SHIFT &&
+                    ir.Event.KeyEvent.wVirtualKeyCode != VK_CONTROL &&
+                    ir.Event.KeyEvent.wVirtualKeyCode != VK_MENU) {
+                    break; /* Há uma tecla real à espera */
+                }
+                /* Descarta eventos KeyUp / modificadores isolados / foco para não entupir */
+                ReadConsoleInputA(hInput, &ir, 1, &read);
+                events = 0;
+            }
             if (events == 0) return NO_ERROR;
         }
 
         if (!ReadConsoleInputA(hInput, &ir, 1, &read) || read == 0) break;
 
         if (ir.EventType == KEY_EVENT && ir.Event.KeyEvent.bKeyDown) {
-            pkbci->chChar   = ir.Event.KeyEvent.uChar.AsciiChar;
-            pkbci->chScan   = ir.Event.KeyEvent.wVirtualScanCode;
-            pkbci->fbStatus = 0x40; /* KBDTRF_FINAL_CHAR_IN */
+            WORD vk = ir.Event.KeyEvent.wVirtualKeyCode;
+            /* Ignora teclas modificadoras isoladas (Shift, Ctrl, Alt sozinhos) */
+            if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_CAPITAL) {
+                continue;
+            }
+
+            UCHAR ch   = (UCHAR)ir.Event.KeyEvent.uChar.AsciiChar;
+            UCHAR scan = (UCHAR)ir.Event.KeyEvent.wVirtualScanCode;
+            DWORD ctrl = ir.Event.KeyEvent.dwControlKeyState;
+
+            pkbci->chChar   = ch;
+            pkbci->chScan   = scan;
+            pkbci->fbStatus = (ch == 0) ? 0x42 : 0x40; /* 0x40 = FINAL_CHAR_IN, 0x02 = EXTENDED */
             pkbci->time     = GetTickCount();
-            if (ir.Event.KeyEvent.dwControlKeyState & SHIFT_PRESSED) pkbci->fsState |= 0x0002;
+
+            /* Mapeia modificadores Win32 para fsState do OS/2 */
+            if (ctrl & SHIFT_PRESSED)                          pkbci->fsState |= 0x0002; /* Shift */
+            if (ctrl & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) pkbci->fsState |= 0x0004; /* Ctrl */
+            if (ctrl & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED))   pkbci->fsState |= 0x0008; /* Alt */
+            if (ctrl & SCROLLLOCK_ON)                          pkbci->fsState |= 0x0010;
+            if (ctrl & NUMLOCK_ON)                             pkbci->fsState |= 0x0020;
+            if (ctrl & CAPSLOCK_ON)                            pkbci->fsState |= 0x0040;
+
             return NO_ERROR;
         }
     }
@@ -57,20 +92,28 @@ APIRET CDECL os2_KbdCharIn(PKBDKEYINFO pkbci, ULONG fWait, HKBD hkbd) {
 }
 
 APIRET CDECL os2_KbdStringIn(PCH pchBuffer, PSTRINGINBUF pStringInBuf, ULONG fWait, HKBD hkbd) {
+    HANDLE hInput = GetStdHandle(STD_INPUT_HANDLE);
     DWORD read = 0;
+
     if (hkbd != 0) return 439;
     if (!pchBuffer || !pStringInBuf || pStringInBuf->cb == 0) return 87;
 
+    /* Restaura modo de linha + eco para entrada de strings completas (CCP prompt) */
+    DWORD orig_mode = 0;
+    if (GetConsoleMode(hInput, &orig_mode)) {
+        SetConsoleMode(hInput, orig_mode | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT);
+    }
+
     if (fWait == 1) { /* IO_NOWAIT = 1 on OS/2 */
         DWORD events = 0;
-        GetNumberOfConsoleInputEvents(GetStdHandle(STD_INPUT_HANDLE), &events);
+        GetNumberOfConsoleInputEvents(hInput, &events);
         if (events == 0) {
             pStringInBuf->cchIn = 0;
             return NO_ERROR;
         }
     }
 
-    if (ReadConsoleA(GetStdHandle(STD_INPUT_HANDLE), pchBuffer, pStringInBuf->cb, &read, NULL)) {
+    if (ReadConsoleA(hInput, pchBuffer, pStringInBuf->cb, &read, NULL)) {
         while (read > 0 && (pchBuffer[read - 1] == '\r' || pchBuffer[read - 1] == '\n')) {
             read--;
         }
@@ -82,6 +125,7 @@ APIRET CDECL os2_KbdStringIn(PCH pchBuffer, PSTRINGINBUF pStringInBuf, ULONG fWa
     }
     return 444; /* ERROR_KBD_CANNOT_READ */
 }
+
 
 APIRET CDECL os2_KbdSetStatus(PKBDSTATUS pkbdst, HKBD hkbd) {
     if (hkbd != 0) return 439;
