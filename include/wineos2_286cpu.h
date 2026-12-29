@@ -192,7 +192,9 @@ static inline void* mode16to32_sized(uint16_t selector, uint16_t offset, uint16_
     }
 
     uint32_t last_byte = (uint32_t)offset + (access_size > 0 ? (uint32_t)access_size - 1 : 0);
-    if (last_byte > virtual_ldt[index].limit) {
+    if (virtual_ldt[index].limit == 0xFFFF) {   /* Required for programs that alloc exactly 64kb */
+        if ((uint32_t)offset > 0xFFFF) return NULL;
+    } else if (last_byte > virtual_ldt[index].limit) {
         return NULL; /* Multi-byte access crosses segment limit (#GP) */
     }
 
@@ -721,6 +723,78 @@ static inline void cpu286_trigger_protected_exception(CPU286_Context* ctx, uint8
 
 }
 
+/* =========================================================================
+ * HARDWARE I/O PORT EMULATION (8042 KBD, COM1/COM2 UART, LPT1 PARALLEL)
+ * ========================================================================= */
+static inline uint8_t cpu286_io_read8(uint16_t port) {
+    static uint8_t lpt1_data = 0x00;
+    static uint8_t lpt1_ctrl = 0x0C;
+
+    switch (port) {
+        /* --- 8042 Keyboard Controller --- */
+        case 0x64: { /* Status Register: Bit 0 = Output Buffer Full */
+            HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
+            DWORD orig_mode = 0;
+            if (GetConsoleMode(hIn, &orig_mode) && (orig_mode & (ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT))) {
+                SetConsoleMode(hIn, orig_mode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT));
+            }
+            INPUT_RECORD ir;
+            DWORD count = 0;
+            uint8_t status = 0x00;
+            while (PeekConsoleInputA(hIn, &ir, 1, &count) && count > 0) {
+                if (ir.EventType == KEY_EVENT && ir.Event.KeyEvent.bKeyDown && ir.Event.KeyEvent.wVirtualScanCode != 0) {
+                    status = 0x01;
+                    break;
+                }
+                ReadConsoleInputA(hIn, &ir, 1, &count); /* Discard KeyUp / non-key events */
+            }
+            if (status == 0x00) Sleep(1);
+            return status;
+        }
+        case 0x60: { /* Data Register: Hardware Scan Code */
+            HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
+            INPUT_RECORD ir;
+            DWORD count = 0;
+            while (PeekConsoleInputA(hIn, &ir, 1, &count) && count > 0) {
+                ReadConsoleInputA(hIn, &ir, 1, &count);
+                if (ir.EventType == KEY_EVENT && ir.Event.KeyEvent.bKeyDown && ir.Event.KeyEvent.wVirtualScanCode != 0) {
+                    return (uint8_t)ir.Event.KeyEvent.wVirtualScanCode;
+                }
+            }
+            return 0x00;
+        }
+
+        /* --- COM1 (0x3F8..0x3FF) & COM2 (0x2F8..0x2FF) UART 8250 --- */
+        case 0x3F8: case 0x2F8: /* RBR (Receive Buffer) */
+        case 0x3F9: case 0x2F9: /* IER (Interrupt Enable) */
+        case 0x3FA: case 0x2FA: /* IIR (Interrupt Identification) */
+        case 0x3FB: case 0x2FB: /* LCR (Line Control) */
+        case 0x3FC: case 0x2FC: /* MCR (Modem Control) */
+            return 0x00;
+        case 0x3FD: case 0x2FD: /* LSR: THRE (0x20) + TEMT (0x40) -> Ready to transmit */
+            return 0x60;
+        case 0x3FE: case 0x2FE: /* MSR: CTS (0x10) + DSR (0x20) + DCD (0x80) -> Online */
+            return 0xB0;
+
+        /* --- LPT1 (0x378..0x37A) Parallel Port --- */
+        case 0x378: return lpt1_data; /* Echoes last written data byte (used for LPT detection) */
+        case 0x379: return 0xDF;      /* Status: Not Busy (0x80) | Select (0x10) | No Error (0x08) */
+        case 0x37A: return lpt1_ctrl;
+
+        default:
+            return 0xFF; /* Open bus */
+    }
+}
+
+static inline void cpu286_io_write8(uint16_t port, uint8_t val) {
+    if (port == 0x3F8 || port == 0x2F8) {
+        printf("[COM%d OUT] '%c' (0x%02X)\n", (port == 0x3F8) ? 1 : 2, (val >= 32 && val <= 126) ? val : '.', val);
+        fflush(stdout);
+    } else if (port == 0x378) {
+        printf("[LPT1 OUT] '%c' (0x%02X)\n", (val >= 32 && val <= 126) ? val : '.', val);
+        fflush(stdout);
+    }
+}
 
 
 /* Expanded Ring 3 Instruction Interpreter Execution Loop Step */
@@ -3343,46 +3417,46 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                 /* =========================================================================
                  * GRP I/O DIRECT: (IN/OUT DIRECT)
                  * ========================================================================= */
-                case 0xE4:   /* IN AL, ib - Input Byte from Immediate Port */
-                case 0xE5: { /* IN AX, iw - Input Word from Immediate Port */
+                case 0xE4:   /* IN AL, ib */
+                case 0xE5: { /* IN AX, iw */
                     uint8_t iopl = (ctx->flags >> 12) & 0x03;
                     if (3 > iopl) {
-                        printf("[CPU TRAP] #GP(0): Privilege Violation IN imm at CS:IP = %04X:%04X (CPL3 > IOPL%d)\n", ctx->cs, instruction_start_ip, iopl);
                         cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
-
                     uint8_t port_imm = *args_ptr;
-
                     if (opcode == 0xE4) {
-                        ctx->al = 0xFF;
+                        ctx->al = cpu286_io_read8(port_imm);
                     } else {
-                        ctx->ax = 0xFFFF;
+                        ctx->al = cpu286_io_read8(port_imm);
+                        ctx->ah = cpu286_io_read8(port_imm + 1);
                     }
-
-                    /* Static Instruction with 2 bytes: 1 byte (opcode) + 1 byte (port_imm) */
                     ctx->ip += 2;
                     break;
                 }
 
-                case 0xE6:   /* OUT ib, AL - Output Byte to Immediate Port */
-                case 0xE7: { /* OUT ib, AX - Output Word to Immediate Port */
+                case 0xE6:   /* OUT ib, AL */
+                case 0xE7: { /* OUT ib, AX */
                     uint8_t iopl = (ctx->flags >> 12) & 0x03;
                     if (3 > iopl) {
-                        printf("[CPU TRAP] #GP(0): Privilege Violation OUT imm at CS:IP = %04X:%04X (CPL3 > IOPL%d)\n", ctx->cs, instruction_start_ip, iopl);
                         cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
-
                     uint8_t port_imm = *args_ptr;
-
                     if (opcode == 0xE6) {
-                        printf("[I/O DEB] OUT Implicit: Port 0x%02X -> Byte: 0x%02X (Char: '%c')\n", port_imm, ctx->al, (ctx->al >= 32 && ctx->al <= 126) ? ctx->al : '.');
+                        cpu286_io_write8(port_imm, ctx->al);
+                        if (port_imm == 0xFF) {
+                            printf("[I/O DEB] OUT Implicit: Port 0x%02X -> Byte: 0x%02X\n", port_imm, ctx->al);
+                            fflush(stdout);
+                        }
                     } else {
-                        printf("[I/O DEB] OUT Implicit: Port 0x%02X -> Word: 0x%04X\n", port_imm, ctx->ax);
+                        cpu286_io_write8(port_imm, ctx->al);
+                        cpu286_io_write8(port_imm + 1, ctx->ah);
+                        if (port_imm == 0xFF) {
+                            printf("[I/O DEB] OUT Implicit: Port 0x%02X -> Word: 0x%04X\n", port_imm, ctx->ax);
+                            fflush(stdout);
+                        }
                     }
-                    fflush(stdout);
-
                     ctx->ip += 2;
                     break;
                 }
@@ -3390,41 +3464,36 @@ static inline void cpu286_execute_opcode(CPU286_Context* ctx) {
                 /* =========================================================================
                  * GRP I/O INDIRECT: (IN/OUT VIA PORT DX)
                  * ========================================================================= */
-                case 0xEC:   /* IN AL, DX - Input Byte from Port DX */
-                case 0xED: { /* IN AX, DX - Input Word from Port DX */
+                case 0xEC:   /* IN AL, DX */
+                case 0xED: { /* IN AX, DX */
                     uint8_t iopl = (ctx->flags >> 12) & 0x03;
                     if (3 > iopl) {
-                        printf("[CPU TRAP] #GP(0): Privilege Violation IN DX at CS:IP = %04X:%04X (CPL3 > IOPL%d)\n", ctx->cs, instruction_start_ip, iopl);
                         cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
-
                     if (opcode == 0xEC) {
-                        ctx->al = 0xFF;
+                        ctx->al = cpu286_io_read8(ctx->dx);
                     } else {
-                        ctx->ax = 0xFFFF;
+                        ctx->al = cpu286_io_read8(ctx->dx);
+                        ctx->ah = cpu286_io_read8(ctx->dx + 1);
                     }
-
                     ctx->ip++;
                     break;
                 }
 
-                case 0xEE:   /* OUT DX, AL - Output Byte to Port DX */
-                case 0xEF: { /* OUT DX, AX - Output Word to Port DX */
+                case 0xEE:   /* OUT DX, AL */
+                case 0xEF: { /* OUT DX, AX */
                     uint8_t iopl = (ctx->flags >> 12) & 0x03;
                     if (3 > iopl) {
-                        printf("[CPU TRAP] #GP(0): Privilege Violation OUT DX at CS:IP = %04X:%04X (CPL3 > IOPL%d)\n", ctx->cs, instruction_start_ip, iopl);
                         cpu286_trigger_protected_exception(ctx, 0x0D, instruction_start_ip);
                         return;
                     }
-
                     if (opcode == 0xEE) {
-                        printf("[I/O DEB] OUT DX: Port 0x%04X -> Byte: 0x%02X (Char: '%c')\n", ctx->dx, ctx->al, (ctx->al >= 32 && ctx->al <= 126) ? ctx->al : '.');
+                        cpu286_io_write8(ctx->dx, ctx->al);
                     } else {
-                        printf("[I/O DEB] OUT DX: Port 0x%04X -> Word: 0x%04X\n", ctx->dx, ctx->ax);
+                        cpu286_io_write8(ctx->dx, ctx->al);
+                        cpu286_io_write8(ctx->dx + 1, ctx->ah);
                     }
-                    fflush(stdout);
-
                     ctx->ip++;
                     break;
                 }
