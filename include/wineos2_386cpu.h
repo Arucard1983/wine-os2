@@ -14,6 +14,7 @@
 #include <windows.h>
 #include <winternl.h>
 #include <ntstatus.h>
+#include <stdarg.h>
 #include "os2types.h"
 #include "wineos2_sys3175.h"
 
@@ -53,6 +54,40 @@ extern OS2_SYSCALL32_ENTRY* virtual_syscall32;
 #else
 extern OS2_SYSCALL32_ENTRY virtual_syscall32[SYSCALL32_MAX_ENTRIES];
 #endif
+
+#ifdef WINEOS2_DLL_MODULE
+static inline uint32_t os2_386_call_guest_array(void *guest_fn, int argc, const uint32_t *args) {
+    typedef uint32_t (CDECL *PFN_call_guest_args)(void*, int, const uint32_t*);
+    static PFN_call_guest_args pfn_call = NULL;
+    if (!pfn_call) {
+        HMODULE hCore = GetModuleHandleA(NULL);
+        if (hCore) pfn_call = (PFN_call_guest_args)GetProcAddress(hCore, "wineos2_call_guest_args");
+    }
+    return pfn_call ? pfn_call(guest_fn, argc, args) : 0;
+}
+#else
+__declspec(dllexport) uint32_t CDECL wineos2_call_guest_args(void *guest_fn, int argc, const uint32_t *args);
+#define os2_386_call_guest_array wineos2_call_guest_args
+#endif
+
+static inline uint32_t os2_386_call_guest_v(void *guest_fn, int argc, ...) {
+    if (argc <= 0) return os2_386_call_guest_array(guest_fn, 0, NULL);
+    uint32_t stack_args[32];
+    int count = (argc > 32) ? 32 : argc;
+    va_list ap;
+    va_start(ap, argc);
+    for (int i = 0; i < count; i++) {
+        stack_args[i] = va_arg(ap, uint32_t);
+    }
+    va_end(ap);
+    return os2_386_call_guest_array(guest_fn, count, stack_args);
+}
+
+static inline uint32_t os2_386_call_guest(void *guest_fn, int argc,
+                                          uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+    uint32_t args[4] = { a0, a1, a2, a3 };
+    return os2_386_call_guest_array(guest_fn, argc, args);
+}
 
 /* ============================================================================
  * 2. CPU 386 STATE & THREAD STARTUP CONTEXT
@@ -932,17 +967,6 @@ static LONG CALLBACK os2_386_vectored_handler(PEXCEPTION_POINTERS ExceptionInfo)
             return EXCEPTION_CONTINUE_EXECUTION;
         }
 
-        /* CASE 1B: Guest callback returned to OS2_CALLBACK_RETURN_SENTINEL (0xFFFFFFFD) */
-        if (fault_eip == OS2_CALLBACK_RETURN_SENTINEL) {
-            OS2_CALLBACK_FRAME *cb = (OS2_CALLBACK_FRAME *)cpu->active_callback_frame;
-            if (cb && cb->active) {
-                cb->return_eax = (uint32_t)ctx->Eax;
-                cb->active     = false;
-                NtContinue(&cb->return_ctx, FALSE);
-            }
-            return EXCEPTION_CONTINUE_SEARCH;
-        }
-
         /* CASE 2: OS/2 32-bit API Trampoline Call (0xF0xxxxxx) */
         if ((fault_eip & OS2_TRAMPOLINE_MASK) == OS2_TRAMPOLINE_BASE) {
             cpu386_sync_from_win_context(cpu, ctx);
@@ -1018,13 +1042,21 @@ static LONG CALLBACK os2_386_vectored_handler(PEXCEPTION_POINTERS ExceptionInfo)
 
         if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
             uint8_t *b = (uint8_t *)(uintptr_t)rec->ExceptionAddress;
-            fprintf(stderr, "[VEH UNHANDLED] EIP=0x%08X | FaultAddr=0x%08X (%s) | Bytes: %02X %02X %02X %02X %02X %02X\n",
+            uint32_t *stk = (uint32_t *)(uintptr_t)ctx->Esp;
+            fprintf(stderr, "[VEH UNHANDLED] EIP=0x%08X | FaultAddr=0x%08X (%s)\n",
                     (uint32_t)(uintptr_t)rec->ExceptionAddress,
                     (uint32_t)rec->ExceptionInformation[1],
-                    rec->ExceptionInformation[0] == 0 ? "READ" : (rec->ExceptionInformation[0] == 1 ? "WRITE" : "EXEC"),
-                    b[0], b[1], b[2], b[3], b[4], b[5]);
+                    rec->ExceptionInformation[0] == 0 ? "READ" : (rec->ExceptionInformation[0] == 1 ? "WRITE" : "EXEC"));
+            fprintf(stderr, "  Prev24: %02X %02X %02X %02X %02X %02X %02X %02X | %02X %02X %02X %02X %02X %02X %02X %02X | %02X %02X %02X %02X %02X %02X %02X %02X\n",
+                    b[-24], b[-23], b[-22], b[-21], b[-20], b[-19], b[-18], b[-17],
+                    b[-16], b[-15], b[-14], b[-13], b[-12], b[-11], b[-10], b[-9],
+                    b[-8],  b[-7],  b[-6],  b[-5],  b[-4],  b[-3],  b[-2],  b[-1]);
+            fprintf(stderr, "  Next8 : %02X %02X %02X %02X %02X %02X %02X %02X | ESP[0..3]: %08X %08X %08X %08X\n",
+                    b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+                    stk[0], stk[1], stk[2], stk[3]);
             fflush(stderr);
         }
+
 
         os2_show_sys3175_dialog(rec, ctx);
     }
@@ -1049,67 +1081,6 @@ static inline void cpu386_enter_native(CPU386_STATE *cpu) {
     cpu386_sync_to_win_context(cpu, &ctx);
     ctx.SegFs = 0;
     NtContinue(&ctx, FALSE);
-}
-
-/*
- * Call a 386 OS/2 function (_System / CDECL, until 4 args) fro native Wine C.
- * 100% NTAPI (RtlCaptureContext + NtContinue): Zero inline assembly (WoW64-safe).
- */
-static inline uint32_t os2_386_call_guest(void *guest_fn, int argc,
-                                          uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
-    if (!guest_fn) return 0;
-
-    cpu386_ensure_veh_installed();
-
-    OS2_CALLBACK_FRAME frame;
-    memset(&frame, 0, sizeof(frame));
-    frame.return_ctx.ContextFlags = CONTEXT_FULL | CONTEXT_SEGMENTS | CONTEXT_FLOATING_POINT;
-    frame.active   = true;
-    frame.prev_cpu = os2_get_current_cpu386();
-
-    RtlCaptureContext(&frame.return_ctx);
-
-    if (!frame.active) {
-        CPU386_STATE *cur = os2_get_current_cpu386();
-        if (cur) cur->active_callback_frame = frame.prev_frame;
-        if (frame.created_temp_cpu) {
-            if (frame.temp_cpu.tib) {
-                os2_tib_destroy(frame.temp_cpu.tib);
-                frame.temp_cpu.tib = NULL;
-            }
-           os2_set_current_cpu386(frame.prev_cpu);
-}
-return frame.return_eax;
-}
-CPU386_STATE *cpu = os2_get_current_cpu386();
-if (!cpu) {
-NT_TIB *win_tib = (NT_TIB *)NtCurrentTeb();
-uint32_t sp_now = (uint32_t)frame.return_ctx.Esp;
-uint32_t sp_limit = (win_tib && win_tib->StackLimit)
-? (uint32_t)(uintptr_t)win_tib->StackLimit
-: (sp_now > 0x10000 ? sp_now - 0x10000 : 0x1000);
-frame.temp_cpu.tib     = os2_tib_create((TID)GetCurrentThreadId(), sp_now, sp_limit);
-frame.temp_cpu.fs_base = (uint32_t)(uintptr_t)frame.temp_cpu.tib;
-frame.temp_cpu.running = true;
-frame.created_temp_cpu = true;
-os2_set_current_cpu386(&frame.temp_cpu);
-cpu = &frame.temp_cpu;
-}
-frame.prev_frame = (OS2_CALLBACK_FRAME *)cpu->active_callback_frame;
-cpu->active_callback_frame = &frame;
-cpu->host_fs = (uint16_t)frame.return_ctx.SegFs;
-CONTEXT guest_ctx = frame.return_ctx;
-uint32_t *sp = (uint32_t *)((uintptr_t)guest_ctx.Esp & ~0x3U);
-if (argc >= 4) *(--sp) = a3;
-if (argc >= 3) *(--sp) = a2;
-if (argc >= 2) *(--sp) = a1;
-if (argc >= 1) *(--sp) = a0;
-*(--sp) = OS2_CALLBACK_RETURN_SENTINEL;
-guest_ctx.Esp   = (DWORD)(uintptr_t)sp;
-guest_ctx.Eip   = (DWORD)(uintptr_t)guest_fn;
-guest_ctx.SegFs = 0;
-NtContinue(&guest_ctx, FALSE);
-return 0;
 }
 
 
