@@ -71,6 +71,15 @@ static int g_pm_class_count = 0;
 extern void pmwin_bind_cpu286(CPU286_Context *ctx);
 extern uint32_t pmwin_call_wndproc16(uint16_t sel, uint16_t off, ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 
+static HWND g_active_pm_client_hwnd = NULL;
+
+__declspec(dllexport) HWND CDECL os2_pm_get_active_client_hwnd(void) {
+    if (g_active_pm_client_hwnd && IsWindow(g_active_pm_client_hwnd)) {
+        return g_active_pm_client_hwnd;
+    }
+    return NULL;
+}
+
 static OS2_PM_CLASS *find_pm_class(const char *pszClassName) {
     if (!pszClassName) return NULL;
     for (int i = 0; i < g_pm_class_count; i++) {
@@ -217,6 +226,10 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
                                    PULONG phwndClient) {
     HWND parent = map_os2_parent(hwndParent);
     HWND hwnd;
+    HWND hwndClient;
+
+    (void)flStyle;
+    (void)styleClient;
 
     ensure_pm_frame_class();
 
@@ -234,7 +247,24 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
 
     if (!hwnd) return 0;
 
-    /* Agora que hwnd é válido, associamos o menu de recursos se FCF_MENU (0x0004) estiver ativo */
+    /* Create child window (FID_CLIENT = 0x8008) to isolate frame */
+    hwndClient = CreateWindowExA(
+        0,
+        "WineOS2PMFrame",
+        "",
+        WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+        0, 0, 320, 240,
+        hwnd,
+        (HMENU)0x8008U,
+        GetModuleHandleA(NULL),
+        NULL
+    );
+    if (!hwndClient) {
+        hwndClient = hwnd;
+    }
+    g_active_pm_client_hwnd = hwndClient;
+
+    /* Associate resource menu if FCF_MENU (0x0004) is active */
     if (idResources != 0) {
         ULONG fcf = pflCreateFlags ? *pflCreateFlags : 0x0004U;
         if (fcf & 0x0004U) {
@@ -248,30 +278,30 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
     }
 
     if (phwndClient) {
-        *phwndClient = (ULONG)(uintptr_t)hwnd;
+        *phwndClient = (ULONG)(uintptr_t)hwndClient;
     }
 
-    /* 16-bit special handle */
+    /* Vincula a WindowProc registada à janela cliente e dispara OS2_WM_CREATE */
     OS2_PM_CLASS *cls = find_pm_class(pszClientClass);
     if (cls && (cls->wp16_sel || cls->wp16_off)) {
-        SetPropA(hwnd, "WineOS2Wp16Sel", (HANDLE)(uintptr_t)cls->wp16_sel);
-        SetPropA(hwnd, "WineOS2Wp16Off", (HANDLE)(uintptr_t)cls->wp16_off);
-        pmwin_call_wndproc16(cls->wp16_sel, cls->wp16_off, (ULONG)(uintptr_t)hwnd, OS2_WM_CREATE, 0, 0);
-        InvalidateRect(hwnd, NULL, TRUE);
-    }
-    if (cls && cls->pfnWndProc32) {
-        SetPropA(hwnd, "WineOS2SubProc", (HANDLE)(uintptr_t)cls->pfnWndProc32);
-        InvalidateRect(hwnd, NULL, TRUE);
+        SetPropA(hwndClient, "WineOS2Wp16Sel", (HANDLE)(uintptr_t)cls->wp16_sel);
+        SetPropA(hwndClient, "WineOS2Wp16Off", (HANDLE)(uintptr_t)cls->wp16_off);
+        pmwin_call_wndproc16(cls->wp16_sel, cls->wp16_off, (ULONG)(uintptr_t)hwndClient, OS2_WM_CREATE, 0, 0);
+        InvalidateRect(hwndClient, NULL, TRUE);
+    } else if (cls && cls->pfnWndProc32) {
+        SetPropA(hwndClient, "WineOS2SubProc", (HANDLE)(uintptr_t)cls->pfnWndProc32);
+        os2_386_call_guest((void *)(uintptr_t)cls->pfnWndProc32, 4,
+                           (uint32_t)(uintptr_t)hwndClient, OS2_WM_CREATE, 0, 0);
+        InvalidateRect(hwndClient, NULL, TRUE);
     }
 
-    printf("[PMWIN] WinCreateStdWindow parent=0x%08X cls='%s' id=%u -> hwnd=0x%08X (err=%lu)\n",
+    printf("[PMWIN] WinCreateStdWindow parent=0x%08X cls='%s' id=%u -> frame=0x%08X client=0x%08X (err=%lu)\n",
            hwndParent, pszClientClass ? pszClientClass : "", idResources,
-           (ULONG)(uintptr_t)hwnd, hwnd ? 0UL : GetLastError());
+           (ULONG)(uintptr_t)hwnd, (ULONG)(uintptr_t)hwndClient, hwnd ? 0UL : GetLastError());
     fflush(stdout);
 
     return (ULONG)(uintptr_t)hwnd;
 }
-
 
 /* Win32DestroyWindow (#728) */
 BOOL32 CDECL os2_WinDestroyWindow(ULONG hwnd) {
@@ -308,25 +338,33 @@ BOOL32 CDECL os2_WinSetWindowPos(ULONG hwnd, ULONG hwndInsertBehind, LONG x, LON
     if (!(fl & 0x0002)) { /* SWP_MOVE (0x0002) */
         uFlags |= SWP_NOMOVE;
     } else if (win_cy > 0) {
-        /* Converte Y de OS/2 (baixo->cima) para Win32 (cima->baixo) */
         win_y = screen_h - win_y - win_cy;
         if (win_y < 0) win_y = 40;
         if (win_x < 0) win_x = 40;
     }
 
     if (fl & 0x0008) uFlags |= SWP_SHOWWINDOW; /* SWP_SHOW */
-        if (fl & 0x0010) uFlags |= SWP_HIDEWINDOW; /* SWP_HIDE */
+    if (fl & 0x0010) uFlags |= SWP_HIDEWINDOW; /* SWP_HIDE */
 
-            SetWindowPos((HWND)(uintptr_t)hwnd, (HWND)(uintptr_t)hwndInsertBehind,
-                         win_x, win_y, win_cx, win_cy, uFlags);
+    HWND target = (HWND)(uintptr_t)hwnd;
+    SetWindowPos(target, (HWND)(uintptr_t)hwndInsertBehind,
+                 win_x, win_y, win_cx, win_cy, uFlags);
 
-            if (fl & 0x0008) {
-                ShowWindow((HWND)(uintptr_t)hwnd, SW_SHOW);
-                UpdateWindow((HWND)(uintptr_t)hwnd);
-            }
-            return TRUE;
+    /* Sync child window size (FID_CLIENT) */
+    HWND hClient = GetDlgItem(target, 0x8008);
+    if (hClient) {
+        RECT rcClient;
+        if (GetClientRect(target, &rcClient)) {
+            MoveWindow(hClient, 0, 0, rcClient.right - rcClient.left, rcClient.bottom - rcClient.top, TRUE);
+        }
+    }
+
+    if (fl & 0x0008) {
+        ShowWindow(target, SW_SHOW);
+        UpdateWindow(target);
+    }
+    return TRUE;
 }
-
 
 /* Win32QueryWindowPos (#837) */
 BOOL32 CDECL os2_WinQueryWindowPos(ULONG hwnd, POS2_SWP pswp) {
@@ -673,8 +711,12 @@ ULONG CDECL os2_WinQueryVisibleRegion(ULONG hwnd, ULONG hrgn) {
 /* WinSetVisibleRegionNotify (#1001) */
 BOOL32 CDECL os2_WinSetVisibleRegionNotify(ULONG hwnd, BOOL32 fEnable) {
     if (!hwnd) return FALSE;
+    HWND target = (HWND)(uintptr_t)hwnd;
     if (fEnable) {
-        PostMessageA((HWND)(uintptr_t)hwnd, 0x007E, (WPARAM)TRUE, 0);
+        /* Mandatory sync eveny: any game should initialize video buffer pointer, before creating the render thread */
+        PostMessageA(target, 0x007E, (WPARAM)TRUE, 0);
+    } else {
+        PostMessageA(target, 0x007F, (WPARAM)FALSE, 0);
     }
     return TRUE;
 }

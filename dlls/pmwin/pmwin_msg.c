@@ -91,30 +91,41 @@ void pmwin_translate_win32_to_os2(const MSG *wmsg, POS2_QMSG pqmsg) {
         mouse_mp1 = ((ULONG)(uint16_t)my << 16) | (uint16_t)mx;
     }
 
-    switch (wmsg->message) {
-        case WM_PAINT:       pqmsg->msg = 0x0023U; pqmsg->mp1 = 0; pqmsg->mp2 = 0; break; /* WM_PAINT */
-        case WM_CLOSE:       pqmsg->msg = 0x0029U; pqmsg->mp1 = 0; pqmsg->mp2 = 0; break; /* WM_CLOSE */
-        case WM_DESTROY:     pqmsg->msg = 0x002BU; pqmsg->mp1 = 0; pqmsg->mp2 = 0; break; /* WM_DESTROY */
-        case WM_QUIT:        pqmsg->msg = 0x002AU; break;                                 /* WM_QUIT */
-        case WM_TIMER:       pqmsg->msg = 0x0024U; break;                                 /* WM_TIMER */
-        case WM_COMMAND:     pqmsg->msg = 0x0020U; pqmsg->mp1 = LOWORD(wmsg->wParam); break; /* WM_COMMAND */
-        case WM_SYSCOMMAND:  pqmsg->msg = 0x0021U; pqmsg->mp1 = LOWORD(wmsg->wParam); break; /* WM_SYSCOMMAND */
-        case WM_MOUSEMOVE:   pqmsg->msg = 0x0070U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
-        case WM_LBUTTONDOWN: pqmsg->msg = 0x0071U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
-        case WM_LBUTTONUP:   pqmsg->msg = 0x0072U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
-        case WM_LBUTTONDBLCLK:pqmsg->msg= 0x0073U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
-        case WM_RBUTTONDOWN: pqmsg->msg = 0x0074U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
-        case WM_RBUTTONUP:   pqmsg->msg = 0x0075U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
+        switch (wmsg->message) {
+        case WM_PAINT:        pqmsg->msg = 0x0023U; pqmsg->mp1 = 0; pqmsg->mp2 = 0; break; /* OS2_WM_PAINT */
+        case WM_CLOSE:        pqmsg->msg = 0x0029U; pqmsg->mp1 = 0; pqmsg->mp2 = 0; break; /* OS2_WM_CLOSE */
+        case WM_DESTROY:      pqmsg->msg = 0x002BU; pqmsg->mp1 = 0; pqmsg->mp2 = 0; break; /* OS2_WM_DESTROY */
+        case WM_QUIT:         pqmsg->msg = 0x002AU; break;                                 /* OS2_WM_QUIT */
+        case WM_TIMER:        pqmsg->msg = 0x0024U; break;                                 /* OS2_WM_TIMER */
+        case WM_COMMAND:      pqmsg->msg = 0x0020U; pqmsg->mp1 = LOWORD(wmsg->wParam); break;
+        case WM_SYSCOMMAND:   pqmsg->msg = 0x0021U; pqmsg->mp1 = LOWORD(wmsg->wParam); break;
+        case WM_SETFOCUS:     pqmsg->msg = 0x0008U; pqmsg->mp1 = (ULONG)wmsg->wParam; pqmsg->mp2 = TRUE; break;  /* OS2_WM_SETFOCUS */
+        case WM_KILLFOCUS:    pqmsg->msg = 0x0008U; pqmsg->mp1 = (ULONG)wmsg->wParam; pqmsg->mp2 = FALSE; break; /* OS2_WM_SETFOCUS (lose) */
+        case WM_ACTIVATE:     pqmsg->msg = 0x000DU; pqmsg->mp1 = (LOWORD(wmsg->wParam) != WA_INACTIVE); pqmsg->mp2 = (ULONG)wmsg->lParam; break; /* OS2_WM_ACTIVATE */
+        case WM_SIZE: {
+            ULONG sz = ((ULONG)HIWORD(wmsg->lParam) << 16) | LOWORD(wmsg->lParam);
+            pqmsg->msg = 0x0007U; /* OS2_WM_SIZE */
+            pqmsg->mp1 = sz;
+            pqmsg->mp2 = sz;
+            break;
+        }
+        case WM_MOUSEMOVE:    pqmsg->msg = 0x0070U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
+        case WM_LBUTTONDOWN:  pqmsg->msg = 0x0071U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
+        case WM_LBUTTONUP:    pqmsg->msg = 0x0072U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
+        case WM_LBUTTONDBLCLK:pqmsg->msg = 0x0073U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
+        case WM_RBUTTONDOWN:  pqmsg->msg = 0x0074U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
+        case WM_RBUTTONUP:    pqmsg->msg = 0x0075U; pqmsg->mp1 = mouse_mp1; pqmsg->mp2 = 0; break;
         case WM_CHAR:
             pqmsg->msg = 0x007AU; /* OS2_WM_CHAR */
             pqmsg->mp1 = 0x0001U; /* KC_CHAR */
             pqmsg->mp2 = (ULONG)(wmsg->wParam & 0xFFFFU);
             break;
         default:
-            /* Mantain original signals WM_USER+  */
-            pqmsg->msg = (ULONG)wmsg->message;
+            /* Mensagens WM_USER+ (>= 0x0400) passam intactas; mensagens Win32 internas (< 0x0400) viram WM_NULL */
+            pqmsg->msg = (wmsg->message >= 0x0400U) ? (ULONG)wmsg->message : 0x0000U;
             break;
     }
+
 }
 
 /* Translate OS2_QMSG (already converter to OS/2 IDs/coordinates) back to MSG Win32 */

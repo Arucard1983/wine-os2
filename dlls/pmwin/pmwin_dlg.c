@@ -135,23 +135,28 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
     uint16_t   wp16_sel = (uint16_t)(uintptr_t)GetPropA(hwnd, "WineOS2Wp16Sel");
     uint16_t   wp16_off = (uint16_t)(uintptr_t)GetPropA(hwnd, "WineOS2Wp16Off");
 
+    /* Se for uma janela Frame com filho FID_CLIENT (0x8008), mantém o filho ajustado à área cliente */
+    if (msg == WM_SIZE) {
+        HWND hClient = GetDlgItem(hwnd, 0x8008);
+        if (hClient) {
+            MoveWindow(hClient, 0, 0, LOWORD(lParam), HIWORD(lParam), TRUE);
+        }
+    }
+
     if (pfnSub || pfnDlg || wp16_sel || wp16_off) {
         switch (msg) {
             case WM_PAINT:
                 return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_PAINT, 0, 0);
 
             case WM_SIZE: {
-                /* OS/2 WM_SIZE (0x0007): mp1 = MAKELONG(old_cx, old_cy), mp2 = MAKELONG(new_cx, new_cy) */
                 ULONG new_size = ((ULONG)HIWORD(lParam) << 16) | LOWORD(lParam);
                 return (LRESULT)dispatch_to_os2_proc(hwnd, 0x0007U, new_size, new_size);
             }
 
             case WM_TIMER:
-                /* OS/2 WM_TIMER (0x0024): mp1 = idTimer */
                 return (LRESULT)dispatch_to_os2_proc(hwnd, 0x0024U, (ULONG)wParam, 0);
 
             case WM_CHAR:
-                /* OS/2 WM_CHAR (0x007A): mp1 = KC_CHAR (1), mp2 = charCode */
                 return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_CHAR, 0x0001U, (ULONG)(wParam & 0xFFFFU));
 
             case WM_MOUSEMOVE:
@@ -166,7 +171,7 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 int16_t my = (int16_t)((rc.bottom - rc.top) - HIWORD(lParam));
                 ULONG mp1 = ((ULONG)(uint16_t)my << 16) | (uint16_t)mx;
                 ULONG os2_msg = 0x0070U;
-                if (msg == WM_LBUTTONDOWN)   os2_msg = 0x0071U;
+                if (msg == WM_LBUTTONDOWN)        os2_msg = 0x0071U;
                 else if (msg == WM_LBUTTONUP)     os2_msg = 0x0072U;
                 else if (msg == WM_LBUTTONDBLCLK) os2_msg = 0x0073U;
                 else if (msg == WM_RBUTTONDOWN)   os2_msg = 0x0074U;
@@ -488,6 +493,8 @@ ULONG CDECL os2_WinSendMsg(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
 
 /* Win32PostMsg (#919) */
 BOOL32 CDECL os2_WinPostMsg(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
+    printf("[PMWIN] WinPostMsg hwnd=0x%08X msg=0x%04X mp1=0x%08X mp2=0x%08X\n", hwnd, msg, mp1, mp2);
+fflush(stdout);
     if (check_and_dispatch_help_msg(hwnd, msg, mp1)) return TRUE;
     if (!hwnd) return FALSE;
     return PostMessageA((HWND)(uintptr_t)hwnd, (UINT)msg,

@@ -1,6 +1,9 @@
 # pmwin.spec - OS/2 Presentation Manager Window Subsystem
 # (c) Arucard 2026 - Wine-OS/2 Project
 
+# Private auxiliary functions
+@ cdecl os2_pm_get_active_client_hwnd()
+
 # =========================================================================
 # MASTER OS/2 NATIVE CORE FUNCTIONS (Official OS/2 32-bit Ordinals)
 # =========================================================================
