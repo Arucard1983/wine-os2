@@ -71,6 +71,18 @@ static BOOL CALLBACK find_process_window_cb(HWND hwnd, LPARAM lParam) {
 }
 
 static HWND resolve_game_hwnd(void) {
+    HMODULE hPmWin = GetModuleHandleA("pmwin.dll");
+    if (hPmWin) {
+        typedef HWND (CDECL *PFN_get_client)(void);
+        PFN_get_client pfnClient = (PFN_get_client)GetProcAddress(hPmWin, "os2_pm_get_active_client_hwnd");
+        if (pfnClient) {
+            HWND hClient = pfnClient();
+            if (hClient && IsWindow(hClient)) {
+                return hClient;
+            }
+        }
+    }
+
     HWND hwnd = NULL;
     EnumWindows(find_process_window_cb, (LPARAM)&hwnd);
     if (!hwnd) hwnd = GetActiveWindow();
@@ -269,7 +281,23 @@ ULONG CDECL os2_DiveBlitImage(ULONG hDiveInst, ULONG ulSrcBufNumber, ULONG ulDst
                 }
             } else if (src->fccFormat == FOURCC_BGR4) {
                 memcpy(dst_row, src_row, src->width * 4);
-            }
+            } else if (src->fccFormat == FOURCC_R555) {
+             const uint16_t *s16 = (const uint16_t*)src_row;
+             for (ULONG x = 0; x < src->width; x++) {
+                 uint16_t p = s16[x];
+                 uint32_t r = ((p >> 10) & 0x1F) * 255 / 31;
+                 uint32_t g = ((p >> 5)  & 0x1F) * 255 / 31;
+                 uint32_t b = (p & 0x1F)         * 255 / 31;
+                 dst_row[x] = 0xFF000000U | (r << 16) | (g << 8) | b;
+             }
+          } else if (src->fccFormat == FOURCC_BGR3) {
+             for (ULONG x = 0; x < src->width; x++) {
+                 uint32_t b = src_row[x * 3 + 0];
+                 uint32_t g = src_row[x * 3 + 1];
+                 uint32_t r = src_row[x * 3 + 2];
+                 dst_row[x] = 0xFF000000U | (r << 16) | (g << 8) | b;
+             }
+         }
         }
         IDirect3DTexture9_UnlockRect(g_dive.tex, 0);
     }
