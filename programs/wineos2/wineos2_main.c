@@ -36,6 +36,106 @@ __declspec(dllexport) CPU386_STATE* CDECL wineos2_get_current_cpu386(void) {
     return (CPU386_STATE*)TlsGetValue(g_tls_cpu386_index);
 }
 
+static uint32_t (CDECL *g_pfn_guest_trampoline)(void *guest_fn, const uint32_t *args, int argc) = NULL;
+
+static void wineos2_init_guest_trampoline(void) {
+    if (g_pfn_guest_trampoline) return;
+    /*
+     * uint32_t trampoline(void *guest_fn, const uint32_t *args, int argc)
+     *   [ebp+8]  = guest_fn
+     *   [ebp+12] = args
+     *   [ebp+16] = argc
+     */
+    static const uint8_t stub[] = {
+        0x55,                         /* push ebp */
+        0x89, 0xE5,                   /* mov ebp, esp */
+        0x53,                         /* push ebx */
+        0x56,                         /* push esi */
+        0x57,                         /* push edi */
+        0x8C, 0xE0,                   /* mov ax, fs */
+        0x50,                         /* push eax (guarda FS nativo da thread) */
+        0x8B, 0x4D, 0x10,             /* mov ecx, [ebp+16] (argc) */
+        0x8B, 0x75, 0x0C,             /* mov esi, [ebp+12] (args) */
+        0x85, 0xC9,                   /* test ecx, ecx */
+        0x7E, 0x0B,                   /* jle .call_fn */
+        /* .push_loop (empilha de trás para a frente: args[argc-1] .. args[0]): */
+        0x8B, 0x44, 0x8E, 0xFC,       /* mov eax, [esi + ecx*4 - 4] */
+        0x50,                         /* push eax */
+        0x49,                         /* dec ecx */
+        0x75, 0xF8,                   /* jnz .push_loop */
+        /* .call_fn: */
+        0x31, 0xC0,                   /* xor eax, eax */
+        0x8E, 0xE0,                   /* mov fs, ax (FS=0 -> VEH interceta OS2_TIB) */
+        0xFF, 0x55, 0x08,             /* call dword ptr [ebp+8] (guest_fn) */
+        0x8B, 0x4D, 0x10,             /* mov ecx, [ebp+16] (argc) */
+        0x8D, 0x24, 0x8C,             /* lea esp, [esp + ecx*4] (limpa pilha _System/cdecl) */
+        0x5B,                         /* pop ebx (recupera FS nativo) */
+        0x8E, 0xE3,                   /* mov fs, bx */
+        0x5F,                         /* pop edi */
+        0x5E,                         /* pop esi */
+        0x5B,                         /* pop ebx */
+        0x5D,                         /* pop ebp */
+        0xC3                          /* ret */
+    };
+
+    void *mem = VirtualAlloc(NULL, sizeof(stub), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (mem) {
+        memcpy(mem, stub, sizeof(stub));
+        g_pfn_guest_trampoline = (uint32_t (CDECL *)(void *, const uint32_t *, int))mem;
+    }
+}
+
+__declspec(dllexport) uint32_t CDECL wineos2_call_guest_args(void *guest_fn, int argc, const uint32_t *args) {
+    if (!guest_fn) return 0;
+    wineos2_ensure_veh();
+    wineos2_init_guest_trampoline();
+    if (!g_pfn_guest_trampoline) return 0;
+
+    bool created_temp = false;
+    CPU386_STATE temp_cpu;
+    CPU386_STATE *prev_cpu = wineos2_get_current_cpu386();
+    CPU386_STATE *cpu = prev_cpu;
+
+    if (!cpu) {
+        NT_TIB *win_tib = (NT_TIB *)NtCurrentTeb();
+        uint32_t sp_now = (uint32_t)(uintptr_t)&temp_cpu;
+        uint32_t sp_limit = (win_tib && win_tib->StackLimit)
+            ? (uint32_t)(uintptr_t)win_tib->StackLimit
+            : (sp_now > 0x10000 ? sp_now - 0x10000 : 0x1000);
+        memset(&temp_cpu, 0, sizeof(temp_cpu));
+        temp_cpu.tib     = os2_tib_create((TID)GetCurrentThreadId(), sp_now, sp_limit);
+        temp_cpu.fs_base = (uint32_t)(uintptr_t)temp_cpu.tib;
+        temp_cpu.running = true;
+        wineos2_set_current_cpu386(&temp_cpu);
+        cpu = &temp_cpu;
+        created_temp = true;
+    }
+
+    /* Capture native FS on this thread if VEH required to restaure it */
+    if (cpu->host_fs == 0) {
+        uint16_t native_fs = 0;
+        /* Read current FS safely before VEH make it zero */
+        CONTEXT c = { 0 };
+        c.ContextFlags = CONTEXT_SEGMENTS;
+        if (GetThreadContext(GetCurrentThread(), &c) && c.SegFs != 0) {
+            native_fs = (uint16_t)c.SegFs;
+        } else {
+            native_fs = 0x0063; /* Standard Wine WoW64 fallback */
+        }
+        cpu->host_fs = native_fs;
+    }
+
+    uint32_t ret = g_pfn_guest_trampoline(guest_fn, args, argc);
+
+    if (created_temp) {
+        if (temp_cpu.tib) os2_tib_destroy(temp_cpu.tib);
+        wineos2_set_current_cpu386(prev_cpu);
+    }
+    return ret;
+}
+
+
+
 static PVOID g_os2_veh_handle = NULL;
 
 __declspec(dllexport) void CDECL wineos2_ensure_veh(void) {
@@ -802,6 +902,11 @@ int main(int argc, char *argv[]) {
     uint8_t magic_sig[2];
     FILE *file;
     uint32_t active_pib_address = 0;
+
+    if (g_tls_cpu386_index == TLS_OUT_OF_INDEXES) {
+        g_tls_cpu386_index = TlsAlloc();
+    }
+    wineos2_ensure_veh();
 
     if (argc < 2) {
         printf("Usage: wineos2.exe <target_os2_file.exe>\n");
