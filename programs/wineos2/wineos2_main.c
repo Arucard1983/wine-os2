@@ -46,19 +46,20 @@ static void wineos2_init_guest_trampoline(void) {
      *   [ebp+12] = args
      *   [ebp+16] = argc
      */
-    static const uint8_t stub[] = {
+        static const uint8_t stub[] = {
         0x55,                         /* push ebp */
         0x89, 0xE5,                   /* mov ebp, esp */
         0x53,                         /* push ebx */
         0x56,                         /* push esi */
         0x57,                         /* push edi */
         0x8C, 0xE0,                   /* mov ax, fs */
-        0x50,                         /* push eax (guarda FS nativo da thread) */
+        0x50,                         /* push eax (salva FS nativo) */
+        0x89, 0xE7,                   /* mov edi, esp (SALVA ESP EXATO ANTES DOS ARGS!) */
         0x8B, 0x4D, 0x10,             /* mov ecx, [ebp+16] (argc) */
         0x8B, 0x75, 0x0C,             /* mov esi, [ebp+12] (args) */
         0x85, 0xC9,                   /* test ecx, ecx */
         0x7E, 0x0B,                   /* jle .call_fn */
-        /* .push_loop (empilha de trás para a frente: args[argc-1] .. args[0]): */
+        /* .push_loop: */
         0x8B, 0x44, 0x8E, 0xFC,       /* mov eax, [esi + ecx*4 - 4] */
         0x50,                         /* push eax */
         0x49,                         /* dec ecx */
@@ -67,8 +68,7 @@ static void wineos2_init_guest_trampoline(void) {
         0x31, 0xC0,                   /* xor eax, eax */
         0x8E, 0xE0,                   /* mov fs, ax (FS=0 -> VEH interceta OS2_TIB) */
         0xFF, 0x55, 0x08,             /* call dword ptr [ebp+8] (guest_fn) */
-        0x8B, 0x4D, 0x10,             /* mov ecx, [ebp+16] (argc) */
-        0x8D, 0x24, 0x8C,             /* lea esp, [esp + ecx*4] (limpa pilha _System/cdecl) */
+        0x89, 0xFC,                   /* mov esp, edi (RESTAURA ESP EXATO: imune a RET vs RET N!) */
         0x5B,                         /* pop ebx (recupera FS nativo) */
         0x8E, 0xE3,                   /* mov fs, bx */
         0x5F,                         /* pop edi */
@@ -77,6 +77,7 @@ static void wineos2_init_guest_trampoline(void) {
         0x5D,                         /* pop ebp */
         0xC3                          /* ret */
     };
+
 
     void *mem = VirtualAlloc(NULL, sizeof(stub), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (mem) {
