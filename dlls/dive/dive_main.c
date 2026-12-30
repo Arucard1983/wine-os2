@@ -54,6 +54,62 @@ static void init_default_palette(uint32_t* pal) {
     }
 }
 
+/* Auxiliary callback to find the relevant windows under Wine-OS/2 */
+static BOOL CALLBACK find_process_window_cb(HWND hwnd, LPARAM lParam) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == GetCurrentProcessId() && IsWindowVisible(hwnd)) {
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        /* Skip zero sized windows */
+        if ((rc.right - rc.left) >= 320 && (rc.bottom - rc.top) >= 200) {
+            *(HWND*)lParam = hwnd;
+            return FALSE; /* Find game window, stop enunmeration */
+        }
+    }
+    return TRUE;
+}
+
+static HWND resolve_game_hwnd(void) {
+    HWND hwnd = NULL;
+    EnumWindows(find_process_window_cb, (LPARAM)&hwnd);
+    if (!hwnd) hwnd = GetActiveWindow();
+    if (!hwnd) hwnd = GetForegroundWindow();
+    return hwnd;
+}
+
+static BOOL ensure_d3d_device(DIVE_INSTANCE* inst) {
+    if (inst->dev) return TRUE;
+    if (!inst->d3d) return FALSE;
+
+    HWND target = resolve_game_hwnd();
+    if (!target || target == GetDesktopWindow()) {
+        return FALSE; /* Janela do PM ainda não foi criada; aguarda o próximo frame */
+    }
+
+    inst->hwnd = target;
+    D3DPRESENT_PARAMETERS pp = { 0 };
+    pp.Windowed             = TRUE;
+    pp.SwapEffect           = D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow        = inst->hwnd;
+    pp.BackBufferFormat     = D3DFMT_UNKNOWN;
+    pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+
+    HRESULT hr = IDirect3D9_CreateDevice(
+        inst->d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, inst->hwnd,
+        D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_MULTITHREADED, &pp, &inst->dev
+    );
+    if (FAILED(hr)) {
+        printf("[DIVE] Warning: CreateDevice failed on HWND=%p (0x%08lX)\n", inst->hwnd, (unsigned long)hr);
+        return FALSE;
+    }
+
+    printf("[DIVE] Direct3D 9 Hardware Device bound to PM HWND=%p!\n", inst->hwnd);
+    fflush(stdout);
+    return TRUE;
+}
+
+
 static BOOL ensure_d3d_texture(DIVE_INSTANCE* inst, ULONG w, ULONG h) {
     if (!inst->dev || w == 0 || h == 0) return FALSE;
     if (inst->tex && inst->tex_w == w && inst->tex_h == h) return TRUE;
@@ -101,14 +157,17 @@ ULONG CDECL os2_DiveQueryCaps(PDIVE_CAPS pDiveCaps, ULONG ulPlane) {
     pDiveCaps->ulInputFormats         = 4;
     pDiveCaps->ulOutputFormats        = 1;
 
-    if (pDiveCaps->pFormatData && pDiveCaps->ulStructLen >= sizeof(DIVE_CAPS)) {
+        if (pDiveCaps->pFormatData &&
+        (uintptr_t)pDiveCaps->pFormatData > 0x10000 &&
+        !IsBadWritePtr(pDiveCaps->pFormatData, 4 * sizeof(ULONG)) &&
+        pDiveCaps->ulStructLen >= sizeof(DIVE_CAPS)) {
         ULONG* fmts = (ULONG*)pDiveCaps->pFormatData;
         fmts[0] = FOURCC_LUT8;
         fmts[1] = FOURCC_R565;
         fmts[2] = FOURCC_BGR3;
         fmts[3] = FOURCC_BGR4;
-        
     }
+
 
     printf("[DIVE] DiveQueryCaps -> %dx%d 32bpp (LUT8/R565/BGR4 Hardware Upscaling Ready)\n", scr_w, scr_h);
     fflush(stdout);
@@ -125,11 +184,6 @@ ULONG CDECL os2_DiveOpen(PULONG phDiveInst, BOOL32 fNonScreenInstance, PVOID pWi
     init_default_palette(g_dive.palette);
     g_dive.bilinear_upscale = TRUE;
 
-    HWND target_hwnd = GetActiveWindow();
-    if (!target_hwnd) target_hwnd = GetForegroundWindow();
-    if (!target_hwnd) target_hwnd = GetDesktopWindow();
-    g_dive.hwnd = target_hwnd;
-
     HMODULE hD3D9 = LoadLibraryA("d3d9.dll");
     if (hD3D9) {
         PFN_Direct3DCreate9 pfnCreate9 = (PFN_Direct3DCreate9)GetProcAddress(hD3D9, "Direct3DCreate9");
@@ -139,22 +193,9 @@ ULONG CDECL os2_DiveOpen(PULONG phDiveInst, BOOL32 fNonScreenInstance, PVOID pWi
     }
 
     if (g_dive.d3d) {
-        D3DPRESENT_PARAMETERS pp = { 0 };
-        pp.Windowed             = TRUE;
-        pp.SwapEffect           = D3DSWAPEFFECT_DISCARD;
-        pp.hDeviceWindow        = g_dive.hwnd;
-        pp.BackBufferFormat     = D3DFMT_UNKNOWN;
-        pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
-
-        HRESULT hr = IDirect3D9_CreateDevice(
-            g_dive.d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, g_dive.hwnd,
-            D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_MULTITHREADED, &pp, &g_dive.dev
-        );
-        if (FAILED(hr)) {
-            printf("[DIVE] Warning: CreateDevice failed (0x%08lX), running in headless buffer mode.\n", (unsigned long)hr);
-        } else {
-            printf("[DIVE] Direct3D 9 Hardware Device created on HWND=%p!\n", g_dive.hwnd);
-        }
+        printf("[DIVE] Direct3D 9 interface initialized (deferring device bind to first blit).\n");
+    } else {
+        printf("[DIVE] Warning: Direct3D 9 unavailable, running in headless buffer mode.\n");
     }
 
     g_dive.active = TRUE;
@@ -162,6 +203,7 @@ ULONG CDECL os2_DiveOpen(PULONG phDiveInst, BOOL32 fNonScreenInstance, PVOID pWi
     fflush(stdout);
     return DIVE_SUCCESS;
 }
+
 
 /* 3: DiveClose */
 ULONG CDECL os2_DiveClose(ULONG hDiveInst) {
@@ -200,8 +242,8 @@ ULONG CDECL os2_DiveBlitImage(ULONG hDiveInst, ULONG ulSrcBufNumber, ULONG ulDst
         return DIVE_ERR_INVALID_BUFFER_NUMBER;
 
     DIVE_BUFFER* src = &g_dive.buffers[ulSrcBufNumber];
-    if (!g_dive.dev || !ensure_d3d_texture(&g_dive, src->width, src->height)) {
-        return DIVE_SUCCESS;
+    if (!ensure_d3d_device(&g_dive) || !ensure_d3d_texture(&g_dive, src->width, src->height)) {
+    return DIVE_SUCCESS;
     }
 
     D3DLOCKED_RECT locked;
