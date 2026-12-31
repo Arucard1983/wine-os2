@@ -305,6 +305,12 @@ ULONG CDECL os2_WinAddSwitchEntry(PVOID pswctl) {
     return 0x00002001U; /* Dummy HSWITCH */
 }
 
+/* WinRemoveSwitchEntry (#129) */
+ULONG CDECL os2_WinRemoveSwitchEntry(ULONG hswitch) {
+    (void)hswitch;
+    return 0; /* 0 = sucesso (OK) no OS/2 */
+}
+
 
 /* =========================================================================
  * 32-BIT LX THUNKS (CPU386_STATE)
@@ -401,6 +407,11 @@ uint32_t CDECL os2_Win32AddSwitchEntry(CPU386_STATE *cpu) {
     return (uint32_t)os2_WinAddSwitchEntry((PVOID)(uintptr_t)args[0]);
 }
 
+uint32_t CDECL os2_Win32RemoveSwitchEntry(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    (void)args[0]; /* hswitch */
+    return 0;
+}
 
 
 /* =========================================================================
@@ -541,4 +552,55 @@ uint16_t CDECL os2_Prf16QueryProfileSize(CPU286_Context *ctx) {
     BOOL32 rc = os2_PrfQueryProfileSize(hini, pszApp, pszKey, &len32);
     *pLen16 = (uint16_t)len32;
     return rc ? 1 : 0;
+}
+
+/* Prf16QueryProfileInt (Ord 35) -> 14 bytes:
+ * SHORT APIENTRY PrfQueryProfileInt(HINI hini, PSZ pszApp, PSZ pszKey, SHORT sDefault) */
+uint16_t CDECL os2_Prf16QueryProfileInt(CPU286_Context *ctx) {
+    uint32_t hini     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t app_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t app_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t key_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t key_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    int16_t  sDefault = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    const char *pszApp = (app_sel || app_off) ? (const char *)mode16to32(app_sel, app_off) : NULL;
+    const char *pszKey = (key_sel || key_off) ? (const char *)mode16to32(key_sel, key_off) : NULL;
+
+    return (uint16_t)os2_PrfQueryProfileInt(hini, pszApp, pszKey, (LONG)sDefault);
+}
+
+/* Win16StartApp (Ord 20) -> 18 bytes:
+ * HAPP APIENTRY WinStartApp(HWND hwndNotify, PPROGDETAILS pDetails, PSZ pszParams, PVOID Reserved, USHORT fbOptions) */
+uint32_t CDECL os2_Win16StartApp(CPU286_Context *ctx) {
+    uint32_t hwndNotify = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 14);
+    uint16_t det_sel    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 12);
+    uint16_t det_off    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t prm_sel    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t prm_off    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t res_sel    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t res_off    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fbOptions  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    PVOID pDetails        = (det_sel || det_off) ? mode16to32(det_sel, det_off)               : NULL;
+    const char *pszParams = (prm_sel || prm_off) ? (const char *)mode16to32(prm_sel, prm_off) : NULL;
+    PVOID Reserved        = (res_sel || res_off) ? mode16to32(res_sel, res_off)               : NULL;
+
+    return cpu286_ret32(ctx, (uint32_t)os2_WinStartApp(hwndNotify, pDetails, pszParams, Reserved, (ULONG)fbOptions));
+}
+
+/* Win16AddSwitchEntry (Ord 10) -> 4 bytes:
+ * HSWITCH APIENTRY WinAddSwitchEntry(PSWCNTRL pswctl) */
+uint32_t CDECL os2_Win16AddSwitchEntry(CPU286_Context *ctx) {
+    uint16_t sw_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t sw_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    PVOID pswctl    = (sw_sel || sw_off) ? mode16to32(sw_sel, sw_off) : NULL;
+    return cpu286_ret32(ctx, (uint32_t)os2_WinAddSwitchEntry(pswctl));
+}
+
+/* Win16RemoveSwitchEntry (Ord 18) -> 4 bytes:
+ * USHORT APIENTRY WinRemoveSwitchEntry(HSWITCH hswitch) */
+uint16_t CDECL os2_Win16RemoveSwitchEntry(CPU286_Context *ctx) {
+    uint32_t hswitch = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return (uint16_t)os2_WinRemoveSwitchEntry(hswitch);
 }
