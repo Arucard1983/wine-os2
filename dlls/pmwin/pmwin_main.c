@@ -168,6 +168,13 @@ extern uint32_t CDECL os2_Win16LoadMenu(CPU286_Context *ctx);
 extern uint32_t CDECL os2_Win32CreateWindow(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Win32LoadMessage(CPU386_STATE *cpu);
 
+extern uint32_t CDECL os2_Win32EnableWindow(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Win32EnableWindowUpdate(CPU386_STATE *cpu);
+
+extern uint32_t CDECL os2_Win32QueryDlgItemText(CPU386_STATE *cpu);
+extern uint32_t CDECL os2_Win32SetDlgItemText(CPU386_STATE *cpu);
+
+
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
         HMODULE hCore;
@@ -264,6 +271,8 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("PMWIN", 728,  "WINDESTROYWINDOW",          os2_Win32DestroyWindow);
         pfnRegister32("PMWIN", 729,  "WINDISMISSDLG",             os2_Win32DismissDlg);
         pfnRegister32("PMWIN", 734,  "WINDRAWPOINTER",            os2_Win32DrawPointer);
+        pfnRegister32("PMWIN", 735, "WINENABLEWINDOW",       os2_Win32EnableWindow);
+        pfnRegister32("PMWIN", 736, "WINENABLEWINDOWUPDATE", os2_Win32EnableWindowUpdate);
         pfnRegister32("PMWIN", 738,  "WINENDPAINT",               os2_Win32EndPaint);
         pfnRegister32("PMWIN", 743,  "WINFILLRECT",               os2_Win32FillRect);
         pfnRegister32("PMWIN", 752,  "WINGETKEYSTATE",            os2_Win32GetKeyState);
@@ -284,6 +293,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("PMWIN", 800,  "WINQUERYANCHORBLOCK",       os2_Win32QueryAnchorBlock);
         pfnRegister32("PMWIN", 804,  "WINQUERYCAPTURE",           os2_Win32QueryCapture);
         pfnRegister32("PMWIN", 813,  "WINQUERYDESKTOPWINDOW",     os2_Win32QueryDesktopWindow);
+        pfnRegister32("PMWIN", 815,  "WINQUERYDLGITEMTEXT",       os2_Win32QueryDlgItemText);
         pfnRegister32("PMWIN", 823,  "WINQUERYPOINTERPOS",        os2_Win32QueryPointerPos);
         pfnRegister32("PMWIN", 828,  "WINQUERYSYSPOINTER",        os2_Win32QuerySysPointer);
         pfnRegister32("PMWIN", 829,  "WINQUERYSYSVALUE",          os2_Win32QuerySysValue);
@@ -300,6 +310,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("PMWIN", 852,  "WINSETCAPTURE",             os2_Win32SetCapture);
         pfnRegister32("PMWIN", 853,  "WINSETCAPTURE",             os2_Win32SetCapture);
         pfnRegister32("PMWIN", 857,  "WINSETCP",                  os2_Win32SetCp);
+        pfnRegister32("PMWIN", 859,  "WINSETDLGITEMTEXT",         os2_Win32SetDlgItemText);
         pfnRegister32("PMWIN", 860,  "WINSETFOCUS",               os2_Win32SetFocus);
         pfnRegister32("PMWIN", 866,  "WINSETPOINTER",             os2_Win32SetPointer);
         pfnRegister32("PMWIN", 867,  "WINSETPOINTERPOS",          os2_Win32SetPointerPos);

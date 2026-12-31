@@ -16,6 +16,8 @@
 728  cdecl WinDestroyWindow(long) os2_WinDestroyWindow
 729  cdecl WinDismissDlg(long long) os2_WinDismissDlg
 734  cdecl WinDrawPointer(long long long long long) os2_WinDrawPointer
+735  cdecl WinEnableWindow(long long) os2_WinEnableWindow
+736  cdecl WinEnableWindowUpdate(long long long) os2_WinEnableWindowUpdate
 738  cdecl WinEndPaint(long) os2_WinEndPaint
 743  cdecl WinFillRect(long ptr long) os2_WinFillRect
 752  cdecl WinGetKeyState(long long) os2_WinGetKeyState
@@ -36,6 +38,7 @@
 800  cdecl WinQueryAnchorBlock(long) os2_WinQueryAnchorBlock
 804  cdecl WinQueryCapture(long) os2_WinQueryCapture
 813  cdecl WinQueryDesktopWindow(long) os2_WinQueryDesktopWindow
+815  cdecl WinQueryDlgItemText(long long long ptr) os2_WinQueryDlgItemText
 823  cdecl WinQueryPointerPos(long ptr) os2_WinQueryPointerPos
 828  cdecl WinQuerySysPointer(long long long) os2_WinQuerySysPointer
 829  cdecl WinQuerySysValue(long long) os2_WinQuerySysValue
@@ -51,6 +54,7 @@
 850  cdecl WinSetAccelTable(long long long) os2_WinSetAccelTable
 853  cdecl WinSetCapture(long long) os2_WinSetCapture
 857  cdecl WinSetCp(long long) os2_WinSetCp
+859  cdecl WinSetDlgItemText(long long ptr) os2_WinSetDlgItemText
 860  cdecl WinSetFocus(long long) os2_WinSetFocus
 866  cdecl WinSetPointer(long long) os2_WinSetPointer
 867  cdecl WinSetPointerPos(long long long) os2_WinSetPointerPos
@@ -153,6 +157,8 @@
 20728 cdecl Win32DestroyWindow(ptr) os2_Win32DestroyWindow
 20729 cdecl Win32DismissDlg(ptr) os2_Win32DismissDlg
 20734 cdecl Win32DrawPointer(ptr) os2_Win32DrawPointer
+20735 cdecl Win32EnableWindow(ptr) os2_Win32EnableWindow
+20736 cdecl Win32EnableWindowUpdate(ptr) os2_Win32EnableWindowUpdate
 20738 cdecl Win32EndPaint(ptr) os2_Win32EndPaint
 20743 cdecl Win32FillRect(ptr) os2_Win32FillRect
 20752 cdecl Win32GetKeyState(ptr) os2_Win32GetKeyState
@@ -173,6 +179,7 @@
 20800 cdecl Win32QueryAnchorBlock(ptr) os2_Win32QueryAnchorBlock
 20804 cdecl Win32QueryCapture(ptr) os2_Win32QueryCapture
 20813 cdecl Win32QueryDesktopWindow(ptr) os2_Win32QueryDesktopWindow
+20815 cdecl Win32QueryDlgItemText(ptr) os2_Win32QueryDlgItemText
 20823 cdecl Win32QueryPointerPos(ptr) os2_Win32QueryPointerPos
 20828 cdecl Win32QuerySysPointer(ptr) os2_Win32QuerySysPointer
 20829 cdecl Win32QuerySysValue(ptr) os2_Win32QuerySysValue
@@ -188,6 +195,7 @@
 20850 cdecl Win32SetAccelTable(ptr) os2_Win32SetAccelTable
 20853 cdecl Win32SetCapture(ptr) os2_Win32SetCapture
 20857 cdecl Win32SetCp(ptr) os2_Win32SetCp
+20859 cdecl Win32SetDlgItemText(ptr) os2_Win32SetDlgItemText
 20860 cdecl Win32SetFocus(ptr) os2_Win32SetFocus
 20866 cdecl Win32SetPointer(ptr) os2_Win32SetPointer
 20867 cdecl Win32SetPointerPos(ptr) os2_Win32SetPointerPos

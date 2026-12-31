@@ -403,8 +403,9 @@ ULONG CDECL os2_WinWindowFromID(ULONG hwndParent, ULONG id) {
         return hMenu ? (ULONG)(uintptr_t)hMenu : 0;
     }
     child = GetDlgItem((HWND)(uintptr_t)hwndParent, (int)id);
-    return child ? (ULONG)(uintptr_t)child : hwndParent;
+    return (ULONG)(uintptr_t)child;
 }
+
 
 
 /* Win32QueryWindow (#834) */
@@ -434,8 +435,22 @@ ULONG CDECL os2_WinQueryWindow(ULONG hwnd, LONG cmd) {
 /* Win32SetWindowText (#877) */
 BOOL32 CDECL os2_WinSetWindowText(ULONG hwnd, const char *pszText) {
     if (!hwnd) return FALSE;
-    return SetWindowTextA((HWND)(uintptr_t)hwnd, pszText ? pszText : "") ? TRUE : FALSE;
+    HWND target = (HWND)(uintptr_t)hwnd;
+    BOOL ok = SetWindowTextA(target, pszText ? pszText : "");
+
+    /* No OS/2 PM, WinSetWindowText num WC_ENTRYFIELD (EDIT) dispara WM_CONTROL (EN_CHANGE) para o pai */
+    char cls[32] = {0};
+    GetClassNameA(target, cls, sizeof(cls));
+    if (_stricmp(cls, "EDIT") == 0) {
+        HWND parent = GetParent(target);
+        int id = GetDlgCtrlID(target);
+        if (parent && id > 0) {
+            SendMessageA(parent, WM_COMMAND, MAKEWPARAM((WORD)id, EN_CHANGE), (LPARAM)target);
+        }
+    }
+    return ok ? TRUE : FALSE;
 }
+
 
 /* Win32IsWindowEnabled (#773) */
 BOOL32 CDECL os2_WinIsWindowEnabled(ULONG hwnd) {
@@ -842,6 +857,22 @@ BOOL32 CDECL os2_WinAlarm(ULONG hwndDesktop, ULONG rgfType) {
     return TRUE;
 }
 
+/* WinEnableWindow (#735 / 16-bit #11) */
+BOOL32 CDECL os2_WinEnableWindow(ULONG hwnd, BOOL32 fEnable) {
+    if (!hwnd) return FALSE;
+    EnableWindow((HWND)(uintptr_t)hwnd, fEnable ? TRUE : FALSE);
+    return TRUE;
+}
+
+/* WinEnableWindowUpdate (#736 / 16-bit #13) */
+BOOL32 CDECL os2_WinEnableWindowUpdate(ULONG hwnd, BOOL32 fEnable, BOOL32 fVisible) {
+    if (!hwnd) return FALSE;
+    HWND target = (HWND)(uintptr_t)hwnd;
+    EnableWindow(target, fEnable ? TRUE : FALSE);
+    ShowWindow(target, fVisible ? SW_SHOW : SW_HIDE);
+    if (fVisible) InvalidateRect(target, NULL, TRUE);
+    return TRUE;
+}
 
 /* =========================================================================
  * 32-BIT LX THUNKS (CPU386_STATE)
@@ -1116,6 +1147,16 @@ uint32_t CDECL os2_Win32CreateWindow(CPU386_STATE *cpu) {
         (PVOID)(uintptr_t)args[11],
         (PVOID)(uintptr_t)args[12]
     );
+}
+
+uint32_t CDECL os2_Win32EnableWindow(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinEnableWindow(args[0], (BOOL32)args[1]);
+}
+
+uint32_t CDECL os2_Win32EnableWindowUpdate(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinEnableWindowUpdate(args[0], (BOOL32)args[1], (BOOL32)args[2]);
 }
 
 /* =========================================================================

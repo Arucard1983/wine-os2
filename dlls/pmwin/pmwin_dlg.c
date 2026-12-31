@@ -64,7 +64,336 @@ typedef struct {
     uint16_t offPresParams;
     uint16_t offCtlData;
 } OS2_DLGTITEM;
+
+typedef struct {
+    ULONG fsStatus;
+    ULONG cchText;
+    PSZ   pszText;
+    ULONG cbPresParams;
+    PVOID pPresParams;
+    ULONG cbCtlData;
+    PVOID pCtlData;
+} OS2_WNDPARAMS;
+
 #pragma pack(pop)
+
+static ULONG handle_os2_wndparams(HWND hwnd, ULONG msg, ULONG mp1) {
+    OS2_WNDPARAMS *pwp = (OS2_WNDPARAMS *)(uintptr_t)mp1;
+    if (!pwp) return 0;
+
+    if (msg == 0x0027U) { /* WM_SETWINDOWPARAMS */
+        if (pwp->fsStatus & 0x0001U) { /* WPM_TEXT */
+            SetWindowTextA(hwnd, pwp->pszText ? (LPCSTR)pwp->pszText : "");
+        }
+        return 1;
+    }
+
+    if (msg == 0x0028U) { /* WM_QUERYWINDOWPARAMS */
+        BOOL handled = FALSE;
+        if (pwp->fsStatus & 0x0002U) { /* WPM_CCHTEXT */
+            pwp->cchText = (ULONG)GetWindowTextLengthA(hwnd);
+            handled = TRUE;
+        }
+        if (pwp->fsStatus & 0x0001U) { /* WPM_TEXT */
+            if (pwp->pszText && pwp->cchText > 0) {
+                int copied = GetWindowTextA(hwnd, (LPSTR)pwp->pszText, (int)pwp->cchText);
+                pwp->cchText = (ULONG)copied;
+            } else if (pwp->pszText) {
+                pwp->pszText[0] = '\0';
+            }
+            handled = TRUE;
+        }
+        if (pwp->fsStatus & 0x0004U) { /* WPM_CBCTLDATA */
+            pwp->cbCtlData = 0;
+            handled = TRUE;
+        }
+        if (pwp->fsStatus & 0x0010U) { /* WPM_CBPRESPARAMS */
+            pwp->cbPresParams = 0;
+            handled = TRUE;
+        }
+        printf("[PMWIN WNDPARAMS] hwnd=%p fs=0x%lX cch=%lu txt='%s'\n",
+               hwnd, pwp->fsStatus, pwp->cchText,
+               ((pwp->fsStatus & 0x0001U) && pwp->pszText) ? (char*)pwp->pszText : "(null)");
+        fflush(stdout);
+        return handled ? 1 : 0;
+    }
+    return 0;
+}
+
+
+/* Translator from OS/2 LM_* (0x0160..0x016E) to Win32 LISTBOX and COMBOBOX */
+static ULONG handle_os2_listbox_msg(HWND hwnd, ULONG msg, ULONG mp1, ULONG mp2, BOOL *handled) {
+    char cls[32] = {0};
+    GetClassNameA(hwnd, cls, sizeof(cls));
+    BOOL is_combo = (_stricmp(cls, "COMBOBOX") == 0);
+    BOOL is_list  = (_stricmp(cls, "LISTBOX") == 0);
+
+    if ((!is_combo && !is_list) || msg < 0x0160U || msg > 0x016EU) {
+        *handled = FALSE;
+        return 0;
+    }
+
+    *handled = TRUE;
+
+    switch (msg) {
+        case 0x0160U: /* LM_QUERYITEMCOUNT */
+            return (ULONG)SendMessageA(hwnd, is_combo ? CB_GETCOUNT : LB_GETCOUNT, 0, 0);
+
+        case 0x0161U: { /* LM_INSERTITEM: mp1 = iIndex (LIT_END=-1, LIT_SORTASCENDING=-2), mp2 = PSZ */
+            int idx = (int)(int16_t)(mp1 & 0xFFFFU);
+            const char *txt = (const char *)(uintptr_t)mp2;
+            if (!txt) txt = "";
+            if (idx == -2 || idx == -3) { /* LIT_SORTASCENDING / DESCENDING -> fallback append */
+                idx = -1;
+            }
+            return (ULONG)SendMessageA(hwnd, is_combo ? CB_INSERTSTRING : LB_INSERTSTRING, (WPARAM)idx, (LPARAM)txt);
+        }
+
+        case 0x0162U: /* LM_SETTOPINDEX */
+            return (ULONG)SendMessageA(hwnd, is_combo ? CB_SETTOPINDEX : LB_SETTOPINDEX, (WPARAM)(int16_t)(mp1 & 0xFFFFU), 0);
+
+        case 0x0163U: /* LM_DELETEITEM */
+            return (ULONG)SendMessageA(hwnd, is_combo ? CB_DELETESTRING : LB_DELETESTRING, (WPARAM)(int16_t)(mp1 & 0xFFFFU), 0);
+
+        case 0x0164U: { /* LM_SELECTITEM: mp1 = iIndex, mp2 = fSelect */
+            int idx = (int)(int16_t)(mp1 & 0xFFFFU);
+            if (!mp2) idx = -1;
+            LRESULT res = SendMessageA(hwnd, is_combo ? CB_SETCURSEL : LB_SETCURSEL, (WPARAM)idx, 0);
+            return (res != LB_ERR) ? 1U : 0U;
+        }
+
+        case 0x0165U: { /* LM_QUERYSELECTION: mp1 = iIndexStart (LIT_FIRST = -1) */
+            LRESULT cur = SendMessageA(hwnd, is_combo ? CB_GETCURSEL : LB_GETCURSEL, 0, 0);
+            return (cur == LB_ERR) ? 0xFFFFFFFFU : (ULONG)cur; /* LIT_NONE = -1 */
+        }
+
+        case 0x0166U: { /* LM_SETITEMTEXT: mp1 = iIndex, mp2 = PSZ */
+            int idx = (int)(int16_t)(mp1 & 0xFFFFU);
+            const char *txt = (const char *)(uintptr_t)mp2;
+            if (!txt) txt = "";
+            SendMessageA(hwnd, is_combo ? CB_DELETESTRING : LB_DELETESTRING, (WPARAM)idx, 0);
+            return (ULONG)SendMessageA(hwnd, is_combo ? CB_INSERTSTRING : LB_INSERTSTRING, (WPARAM)idx, (LPARAM)txt);
+        }
+
+        case 0x0167U: { /* LM_QUERYITEMTEXTLENGTH: mp1 = iIndex */
+            int idx = (int)(int16_t)(mp1 & 0xFFFFU);
+            LRESULT len = SendMessageA(hwnd, is_combo ? CB_GETLBTEXTLEN : LB_GETTEXTLEN, (WPARAM)idx, 0);
+            return (len == LB_ERR) ? 0U : (ULONG)len;
+        }
+
+        case 0x0168U: { /* LM_QUERYITEMTEXT: mp1 = MAKELONG(iIndex, cchMax), mp2 = PSZ buffer */
+            int idx    = (int)(int16_t)(mp1 & 0xFFFFU);
+            int max_ch = (int)((mp1 >> 16) & 0xFFFFU);
+            char *buf  = (char *)(uintptr_t)mp2;
+            if (!buf || max_ch <= 0) return 0;
+            buf[0] = '\0';
+
+            LRESULT len = SendMessageA(hwnd, is_combo ? CB_GETLBTEXTLEN : LB_GETTEXTLEN, (WPARAM)idx, 0);
+            if (len == LB_ERR || len <= 0) return 0;
+
+            if (len < max_ch) {
+                LRESULT copied = SendMessageA(hwnd, is_combo ? CB_GETLBTEXT : LB_GETTEXT, (WPARAM)idx, (LPARAM)buf);
+                return (copied == LB_ERR) ? 0U : (ULONG)copied;
+            } else {
+                /* Evita buffer overflow no Win32 caso o buffer OS/2 seja menor que o texto */
+                char *tmp = (char *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size_t)len + 2);
+                if (!tmp) return 0;
+                SendMessageA(hwnd, is_combo ? CB_GETLBTEXT : LB_GETTEXT, (WPARAM)idx, (LPARAM)tmp);
+                lstrcpynA(buf, tmp, max_ch);
+                HeapFree(GetProcessHeap(), 0, tmp);
+                return (ULONG)strlen(buf);
+            }
+        }
+
+        case 0x0169U: /* LM_SETITEMHANDLE */
+            return (ULONG)SendMessageA(hwnd, is_combo ? CB_SETITEMDATA : LB_SETITEMDATA,
+                                       (WPARAM)(int16_t)(mp1 & 0xFFFFU), (LPARAM)mp2);
+
+        case 0x016AU: /* LM_QUERYITEMHANDLE */
+            return (ULONG)SendMessageA(hwnd, is_combo ? CB_GETITEMDATA : LB_GETITEMDATA,
+                                       (WPARAM)(int16_t)(mp1 & 0xFFFFU), 0);
+
+        case 0x016BU: { /* LM_SEARCHSTRING: mp1 = MAKELONG(usCmd, iIndexStart), mp2 = PSZ */
+            uint16_t cmd   = (uint16_t)(mp1 & 0xFFFFU);
+            int idx_start  = (int)(int16_t)((mp1 >> 16) & 0xFFFFU);
+            const char *s  = (const char *)(uintptr_t)mp2;
+            UINT wmsg = (cmd & 0x0001U) /* LSS_PREFIX */
+                        ? (is_combo ? CB_FINDSTRING : LB_FINDSTRING)
+                        : (is_combo ? CB_FINDSTRINGEXACT : LB_FINDSTRINGEXACT);
+            LRESULT res = SendMessageA(hwnd, wmsg, (WPARAM)idx_start, (LPARAM)(s ? s : ""));
+            return (res == LB_ERR) ? 0xFFFFFFFFU : (ULONG)res;
+        }
+
+        case 0x016CU: /* LM_SETITEMHEIGHT */
+            return (ULONG)SendMessageA(hwnd, is_combo ? CB_SETITEMHEIGHT : LB_SETITEMHEIGHT, 0, (LPARAM)mp1);
+
+        case 0x016DU: /* LM_QUERYTOPINDEX */
+            return (ULONG)SendMessageA(hwnd, is_combo ? CB_GETTOPINDEX : LB_GETTOPINDEX, 0, 0);
+
+        case 0x016EU: /* LM_DELETEALL */
+            SendMessageA(hwnd, is_combo ? CB_RESETCONTENT : LB_RESETCONTENT, 0, 0);
+            return 1U;
+    }
+
+    *handled = FALSE;
+    return 0;
+}
+
+/* Translator from OS/2 BM_* (0x0120..0x0126) to Win32 BUTTON */
+static ULONG handle_os2_button_msg(HWND hwnd, ULONG msg, ULONG mp1, ULONG mp2, BOOL *handled) {
+    char cls[32] = {0};
+    GetClassNameA(hwnd, cls, sizeof(cls));
+
+    if (_stricmp(cls, "BUTTON") != 0 || msg < 0x0120U || msg > 0x0126U) {
+        *handled = FALSE;
+        return 0;
+    }
+
+    *handled = TRUE;
+
+    switch (msg) {
+        case 0x0120U: /* BM_CLICK */
+            SendMessageA(hwnd, BM_CLICK, 0, 0);
+            return 1U;
+
+        case 0x0121U: { /* BM_QUERYCHECKINDEX: retorna índice 0-based do radio selecionado no grupo */
+            HWND hParent = GetParent(hwnd);
+            if (!hParent) return 0xFFFFFFFFU;
+            HWND hFirst = GetNextDlgGroupItem(hParent, hwnd, TRUE);
+            if (!hFirst) hFirst = hwnd;
+
+            HWND hCur = hFirst;
+            int idx = 0;
+            do {
+                if (SendMessageA(hCur, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+                    return (ULONG)idx;
+                }
+                idx++;
+                hCur = GetNextDlgGroupItem(hParent, hCur, FALSE);
+            } while (hCur && hCur != hFirst);
+            return 0xFFFFFFFFU;
+        }
+
+        case 0x0122U: { /* BM_QUERYHILITE */
+            LRESULT st = SendMessageA(hwnd, BM_GETSTATE, 0, 0);
+            return (st & BST_PUSHED) ? 1U : 0U;
+        }
+
+        case 0x0123U: /* BM_SETHILITE */
+            SendMessageA(hwnd, BM_SETSTATE, (WPARAM)(mp1 ? TRUE : FALSE), 0);
+            return 1U;
+
+        case 0x0124U: /* BM_QUERYCHECK */
+            return (ULONG)SendMessageA(hwnd, BM_GETCHECK, 0, 0);
+
+        case 0x0125U: { /* BM_SETCHECK: mp1 = 0 (UNCHECKED), 1 (CHECKED), 2 (INDETERMINATE) */
+            LRESULT prev = SendMessageA(hwnd, BM_GETCHECK, 0, 0);
+            SendMessageA(hwnd, BM_SETCHECK, (WPARAM)(mp1 & 0x0003U), 0);
+            return (ULONG)prev;
+        }
+
+        case 0x0126U: { /* BM_SETDEFAULT: mp1 = fDefault */
+            LONG style = GetWindowLongA(hwnd, GWL_STYLE);
+            LONG type  = style & BS_TYPEMASK;
+            if (type == BS_PUSHBUTTON || type == BS_DEFPUSHBUTTON) {
+                LONG new_style = (style & ~BS_TYPEMASK) | (mp1 ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
+                SendMessageA(hwnd, BM_SETSTYLE, (WPARAM)new_style, MAKELPARAM(TRUE, 0));
+                return 1U;
+            }
+            return 0U;
+        }
+    }
+
+    *handled = FALSE;
+    return 0;
+}
+
+/* Translator from OS/2 EM_* (0x0140..0x014B) to Win32 EDIT */
+static ULONG handle_os2_edit_msg(HWND hwnd, ULONG msg, ULONG mp1, ULONG mp2, BOOL *handled) {
+    char cls[32] = {0};
+    GetClassNameA(hwnd, cls, sizeof(cls));
+
+    if (_stricmp(cls, "EDIT") != 0 || msg < 0x0140U || msg > 0x014BU) {
+        *handled = FALSE;
+        return 0;
+    }
+
+    *handled = TRUE;
+
+    switch (msg) {
+        case 0x0140U: /* EM_QUERYCHANGED */
+            return SendMessageA(hwnd, EM_GETMODIFY, 0, 0) ? 1U : 0U;
+
+        case 0x0141U: { /* EM_QUERYSEL -> MRFROMSHORT2(ichMinSel, ichMaxSel) */
+            DWORD start = 0, end = 0;
+            SendMessageA(hwnd, EM_GETSEL, (WPARAM)&start, (LPARAM)&end);
+            return ((end & 0xFFFFU) << 16) | (start & 0xFFFFU);
+        }
+
+        case 0x0142U: { /* EM_SETSEL -> mp1 = MPFROMSHORT2(ichMinSel, ichMaxSel) */
+            int start = (int)(int16_t)(mp1 & 0xFFFFU);
+            int end   = (int)(int16_t)((mp1 >> 16) & 0xFFFFU);
+            SendMessageA(hwnd, EM_SETSEL, (WPARAM)start, (LPARAM)end);
+            return 1U;
+        }
+
+        case 0x0143U: /* EM_SETTEXTLIMIT */
+            SendMessageA(hwnd, EM_SETLIMITTEXT, (WPARAM)(mp1 & 0xFFFFU), 0);
+            return 1U;
+
+        case 0x0144U: /* EM_CUT */
+            SendMessageA(hwnd, WM_CUT, 0, 0);
+            return 1U;
+
+        case 0x0145U: /* EM_COPY */
+            SendMessageA(hwnd, WM_COPY, 0, 0);
+            return 1U;
+
+        case 0x0146U: /* EM_CLEAR */
+            SendMessageA(hwnd, WM_CLEAR, 0, 0);
+            return 1U;
+
+        case 0x0147U: /* EM_PASTE */
+            SendMessageA(hwnd, WM_PASTE, 0, 0);
+            return 1U;
+
+        case 0x0148U: /* EM_QUERYFIRSTCHAR */
+            return (ULONG)SendMessageA(hwnd, EM_GETFIRSTVISIBLELINE, 0, 0);
+
+        case 0x0149U: /* EM_SETFIRSTCHAR */
+            return 1U;
+
+        case 0x014AU: /* EM_QUERYREADONLY */
+            return (GetWindowLongA(hwnd, GWL_STYLE) & ES_READONLY) ? 1U : 0U;
+
+        case 0x014BU: /* EM_SETREADONLY */
+            return SendMessageA(hwnd, EM_SETREADONLY, (WPARAM)(mp1 ? TRUE : FALSE), 0) ? 1U : 0U;
+    }
+
+    *handled = FALSE;
+    return 0;
+}
+
+static ULONG dispatch_os2_ctrl_msg(HWND hwnd, ULONG msg, ULONG mp1, ULONG mp2, BOOL *handled) {
+    ULONG res;
+    if (msg >= 0x0120U && msg <= 0x0126U) {
+        res = handle_os2_button_msg(hwnd, msg, mp1, mp2, handled);
+        if (*handled) return res;
+    }
+    if (msg >= 0x0140U && msg <= 0x014BU) {
+        res = handle_os2_edit_msg(hwnd, msg, mp1, mp2, handled);
+        if (*handled) return res;
+    }
+    if (msg >= 0x0160U && msg <= 0x016EU) {
+        res = handle_os2_listbox_msg(hwnd, msg, mp1, mp2, handled);
+        if (*handled) return res;
+    }
+    *handled = FALSE;
+    return 0;
+}
+
+
+
 
 static const char *map_os2_atom_to_win32(uint16_t atom) {
     switch (atom & 0x00FF) {
@@ -97,19 +426,42 @@ static BOOL check_and_dispatch_help_msg(ULONG hwnd, ULONG msg, ULONG mp1) {
     return FALSE;
 }
 
-static const char *map_os2_ctrl_class(const uint8_t *base, const OS2_DLGTITEM *it) {
+static const char *map_os2_ctrl_class(const uint8_t *base, uint32_t rsrc_size, const OS2_DLGTITEM *it) {
+    /* Case 1: cchClassName == 0 -> offClassName is directly the atom */
     if (it->cchClassName == 0) {
-        /* On OS/2 LX DLGTITEM, cchClassName == 0 means offClassName contain the atom (ex: 0xFFFF0003 ou 0x0003) */
         return map_os2_atom_to_win32(it->offClassName);
     }
+
+    /* Case 2: cchClassName == 0xFFFF ->can be a direct atom or offset to uint16_t */
     if (it->cchClassName == 0xFFFF) {
-        uint16_t atom = *(const uint16_t *)(base + it->offClassName);
-        return map_os2_atom_to_win32(atom);
+        if (it->offClassName < 0x0100) {
+            return map_os2_atom_to_win32(it->offClassName);
+        }
+        if (it->offClassName + sizeof(uint16_t) <= rsrc_size) {
+            uint16_t atom = *(const uint16_t *)(base + it->offClassName);
+            return map_os2_atom_to_win32(atom);
+        }
+        return "STATIC";
     }
-    const char *cls_name = (const char *)(base + it->offClassName);
-    if (!cls_name[0]) return "STATIC";
-    return cls_name;
+
+    /* Case 3: String with class name or "#<atom>" */
+    if (it->offClassName < rsrc_size) {
+        const char *cls_name = (const char *)(base + it->offClassName);
+        if (cls_name[0] == '#' && cls_name[1] >= '0' && cls_name[1] <= '9') {
+            uint16_t atom = (uint16_t)atoi(cls_name + 1);
+            return map_os2_atom_to_win32(atom);
+        }
+        if (_stricmp(cls_name, "WC_ENTRYFIELD") == 0) return "EDIT";
+        if (_stricmp(cls_name, "WC_BUTTON") == 0)     return "BUTTON";
+        if (_stricmp(cls_name, "WC_STATIC") == 0)     return "STATIC";
+        if (_stricmp(cls_name, "WC_LISTBOX") == 0)    return "LISTBOX";
+        if (_stricmp(cls_name, "WC_COMBOBOX") == 0)   return "COMBOBOX";
+        if (cls_name[0] != '\0') return cls_name;
+    }
+
+    return "STATIC";
 }
+
 
 
 
@@ -179,15 +531,53 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 return (LRESULT)dispatch_to_os2_proc(hwnd, os2_msg, mp1, 0);
             }
 
-            case WM_COMMAND: {
+                        case WM_COMMAND: {
                 ULONG id = LOWORD(wParam);
                 UINT code = HIWORD(wParam);
-                if (code == 0x0300 || code == 0x0400) return 0;
+                HWND hCtrl = (HWND)lParam;
+
+                if (hCtrl && GetPropA(hCtrl, "WineOS2HelpBtn")) {
+                    check_and_dispatch_help_msg(0x00001001U, 0x0222U, id);
+                    return 0;
+                }
+
                 extern BOOL pmwin_is_help_menu_id(uint16_t id);
                 if (pmwin_is_help_menu_id((uint16_t)id)) {
                     check_and_dispatch_help_msg(0x00001001U, 0x0222U, id);
                     return 0;
                 }
+
+                /* Notificações de controlos Win32 -> OS2_WM_CONTROL (0x0030) */
+                if (hCtrl != NULL) {
+                    char cls[32] = {0};
+                    GetClassNameA(hCtrl, cls, sizeof(cls));
+
+                    if (_stricmp(cls, "EDIT") == 0) {
+                        uint16_t os2_code = 0;
+                        if (code == EN_CHANGE)         os2_code = 0x0004U; /* EN_CHANGE no OS/2 PM = 0x0004 */
+                        else if (code == EN_SETFOCUS)  os2_code = 0x0001U; /* EN_SETFOCUS = 0x0001 */
+                        else if (code == EN_KILLFOCUS) os2_code = 0x0002U; /* EN_KILLFOCUS = 0x0002 */
+                        if (os2_code != 0) {
+                            ULONG mp1_ctrl = ((ULONG)os2_code << 16) | (id & 0xFFFFU);
+                            return (LRESULT)dispatch_to_os2_proc(hwnd, 0x0030U, mp1_ctrl, (ULONG)(uintptr_t)hCtrl);
+                        }
+                        return 0;
+                    }
+
+                    if (_stricmp(cls, "COMBOBOX") == 0 || _stricmp(cls, "LISTBOX") == 0) {
+                        uint16_t os2_code = 0;
+                        if (code == CBN_SELCHANGE)     os2_code = 0x0001U; /* LN_SELECT / CBN_EFCHANGE */
+                        else if (code == CBN_DBLCLK)   os2_code = 0x0003U; /* LN_ENTER / CBN_ENTER */
+                        else if (code == CBN_SETFOCUS) os2_code = 0x0004U;
+                        else if (code == CBN_KILLFOCUS)os2_code = 0x0005U;
+                        if (os2_code != 0) {
+                            ULONG mp1_ctrl = ((ULONG)os2_code << 16) | (id & 0xFFFFU);
+                            return (LRESULT)dispatch_to_os2_proc(hwnd, 0x0030U, mp1_ctrl, (ULONG)(uintptr_t)hCtrl);
+                        }
+                        return 0;
+                    }
+                }
+
                 ULONG cmd_src = (lParam == 0) ? 0x00000002U : 0x00000001U;
                 return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_COMMAND, id, cmd_src);
             }
@@ -257,17 +647,13 @@ static void create_os2_dialog_controls(HWND hwndDlg, const uint8_t *base, uint32
                  SWP_NOMOVE | SWP_NOZORDER);
 
     /* 3. Create each child control on correct Z-order and position */
-    uint16_t sub_remaining = 0;
-    int group_x = 0;
-    int group_top_y = 0;
-    int group_h = client_h;
-
     for (uint16_t i = 1; i <= count; i++) {
+
         size_t item_off = tmpl->offadlgti + (size_t)i * sizeof(OS2_DLGTITEM);
         if (item_off + sizeof(OS2_DLGTITEM) > rsrc_size) break;
 
         const OS2_DLGTITEM *it = &items[i];
-        const char *cls = map_os2_ctrl_class(base, it);
+        const char *cls = map_os2_ctrl_class(base, rsrc_size, it);
 
         char txt_buf[256] = {0};
         if (it->cchText > 0 && it->offText < rsrc_size) {
@@ -281,73 +667,77 @@ static void create_os2_dialog_controls(HWND hwndDlg, const uint8_t *base, uint32
         int wx  = (int)(it->x  * scale_x + 0.5);
         int wcx = (it->cx > 0) ? (int)(it->cx * scale_x + 0.5) : 24;
         int wcy = (it->cy > 0) ? (int)(it->cy * scale_y + 0.5) : 20;
-        int wy;
-
-        if (sub_remaining > 0) {
-            /* Rlatie cordinates to parent are (ex: window style) */
-            wx += group_x;
-            wy  = group_top_y + (group_h - ((int)(it->y * scale_y + 0.5) + wcy));
-            sub_remaining--;
-        } else {
-            /* Relative cordinates to client area */
-            wy = client_h - ((int)(it->y * scale_y + 0.5) + wcy);
-
-            /* If this container had children (cChildren > 0) */
-            if (it->cChildren > 0) {
-                sub_remaining = it->cChildren;
-                group_x       = wx;
-                group_top_y   = wy;
-                group_h       = wcy;
-            }
-        }
+        int wy  = client_h - ((int)(it->y * scale_y + 0.5) + wcy);
 
         DWORD win_style = WS_CHILD | WS_CLIPSIBLINGS | WS_VISIBLE;
         DWORD ex_style  = 0;
+        BOOL is_groupbox = FALSE;
+
+        printf("[PMWIN DLG ITEM %u] id=%u cls='%s' (cchCls=0x%X offCls=0x%X) style=0x%08X rect=(%d,%d,%d,%d) txt='%s'\n",
+               i, it->id, cls, it->cchClassName, it->offClassName, it->flStyle,
+               it->x, it->y, it->cx, it->cy, txt_buf);
+        fflush(stdout);
 
         /* Style mapping by class */
         if (strcmp(cls, "STATIC") == 0) {
             uint32_t s_type = it->flStyle & 0x000F;
-            if (s_type == 0x0003 || s_type == 0x0004) { /* SS_GROUPBOX / SS_FGNDFRAME */
-                win_style |= SS_ETCHEDFRAME;
-                ex_style  |= WS_EX_TRANSPARENT;
-            } else if (it->flStyle & 0x0200) { /* DT_RIGHT no OS/2 */
+            if (s_type == 0x0002) { /* SS_GROUPBOX at OS/2 PM */
+                cls = "BUTTON";
+                win_style |= BS_GROUPBOX;
+                is_groupbox = TRUE;
+            } else if (s_type == 0x0003 || s_type == 0x0004) { /* SS_ICON / SS_BITMAP */
+                win_style |= SS_ICON | SS_CENTERIMAGE;
+            } else if (it->flStyle & 0x0200) { /* DT_RIGHT at OS/2 */
                 win_style |= SS_RIGHT;
             }
         } else if (strcmp(cls, "EDIT") == 0) {
-            win_style |= WS_BORDER | ES_AUTOHSCROLL;
-            if (it->flStyle & 0x0008) win_style |= ES_READONLY;
+            win_style |= WS_BORDER | WS_TABSTOP | ES_LEFT | ES_AUTOHSCROLL;
+            if (it->flStyle & 0x0010) win_style |= ES_READONLY;
             if (it->flStyle & 0x0200) win_style |= ES_RIGHT;
+            if (wcy < 22) wcy = 22;
         } else if (strcmp(cls, "BUTTON") == 0) {
             uint32_t b_type = it->flStyle & 0x000F;
             if (b_type == 0x0001 || b_type == 0x0002) {
-                win_style |= BS_AUTOCHECKBOX;
+                win_style |= BS_AUTOCHECKBOX | WS_TABSTOP;
             } else if (b_type == 0x0003 || b_type == 0x0004) {
-               if(it->flStyle & 0x4000)
-                win_style |= WS_GROUP;
-               else
-                win_style |= BS_AUTORADIOBUTTON;
+                if (it->flStyle & 0x4000)
+                    win_style |= WS_GROUP;
+                else
+                    win_style |= BS_AUTORADIOBUTTON | WS_TABSTOP;
             } else {
-                win_style |= BS_PUSHBUTTON;
+                win_style |= BS_PUSHBUTTON | WS_TABSTOP;
             }
         } else if (strcmp(cls, "COMBOBOX") == 0) {
-            win_style |= CBS_DROPDOWNLIST | WS_VSCROLL;
-            if (wcy < 80) wcy = 100; /* Dropdown list height in Win32 */
+            uint32_t cb_type = it->flStyle & 0x000F;
+         if (cb_type == 0x0001)      win_style |= CBS_SIMPLE | WS_VSCROLL | WS_TABSTOP;
+         else if (cb_type == 0x0002) win_style |= CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP;
+         else                        win_style |= CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP;
+         if (wcy < 80) wcy = 80;
         } else if (strcmp(cls, "LISTBOX") == 0) {
-            win_style |= WS_BORDER | WS_VSCROLL | LBS_NOTIFY;
+            win_style |= WS_BORDER | WS_VSCROLL | LBS_NOTIFY | WS_TABSTOP;
         } else if (strcmp(cls, "SCROLLBAR") == 0) {
             win_style |= (wcx > wcy) ? SBS_HORZ : SBS_VERT;
         }
 
-        CreateWindowExA(
+        HWND hCtrl = CreateWindowExA(
             ex_style, cls, txt_buf, win_style,
             wx, wy, wcx, wcy,
             hwndDlg, (HMENU)(uintptr_t)it->id,
-                        GetModuleHandleA(NULL), NULL
+            GetModuleHandleA(NULL), NULL
         );
+
+        if (hCtrl) {
+         if (is_groupbox) {
+             SetWindowPos(hCtrl, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+         } else {
+             SetWindowPos(hCtrl, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+         }
+         if (strcmp(cls, "BUTTON") == 0 && !is_groupbox && (it->flStyle & 0x0100U)) { /* BS_HELP */
+             SetPropA(hCtrl, "WineOS2HelpBtn", (HANDLE)(uintptr_t)1);
+         }
+        }
     }
 }
-
-
 
 extern ULONG CDECL os2_WinDefWindowProc(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 
@@ -481,15 +871,50 @@ BOOL32 CDECL os2_WinSetFocus(ULONG hwndDesktop, ULONG hwndSetFocus) {
 ULONG CDECL os2_WinSendMsg(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
     if (check_and_dispatch_help_msg(hwnd, msg, mp1)) return 0;
     if (!hwnd) return 0;
+
     if (msg >= 0x0180U && msg <= 0x019FU) {
         HMENU hMenu = (HMENU)(uintptr_t)hwnd;
         if (IsMenu(hMenu)) {
             return pmwin_handle_menu_message(hMenu, GetActiveWindow(), msg, mp1, mp2);
         }
     }
+    if (msg == 0x0027U || msg == 0x0028U) {
+        return handle_os2_wndparams((HWND)(uintptr_t)hwnd, msg, mp1);
+    }
+
+    BOOL handled = FALSE;
+    ULONG ctrl_res = dispatch_os2_ctrl_msg((HWND)(uintptr_t)hwnd, msg, mp1, mp2, &handled);
+    if (handled) return ctrl_res;
+
     return (ULONG)SendMessageA((HWND)(uintptr_t)hwnd, (UINT)translate_os2_msg_to_win32(msg),
                                (WPARAM)mp1, (LPARAM)mp2);
 }
+
+/* Win32SendDlgItemMsg (#903) */
+ULONG CDECL os2_WinSendDlgItemMsg(ULONG hwndDlg, ULONG idItem, ULONG msg,
+                                  ULONG mp1, ULONG mp2) {
+    HWND item;
+    if (!hwndDlg) return 0;
+    item = GetDlgItem((HWND)(uintptr_t)hwndDlg, (int)idItem);
+    if (!item) return 0;
+
+        printf("[PMWIN SendDlgItemMsg] dlg=%p id=%lu msg=0x%04lX mp1=0x%08lX mp2=0x%08lX\n",
+           (void*)(uintptr_t)hwndDlg, idItem, msg, mp1, mp2);
+    fflush(stdout);
+
+
+    if (msg == 0x0027U || msg == 0x0028U) {
+        return handle_os2_wndparams(item, msg, mp1);
+    }
+
+    BOOL handled = FALSE;
+    ULONG ctrl_res = dispatch_os2_ctrl_msg(item, msg, mp1, mp2, &handled);
+    if (handled) return ctrl_res;
+
+    return (ULONG)SendMessageA(item, (UINT)translate_os2_msg_to_win32(msg), (WPARAM)mp1, (LPARAM)mp2);
+}
+
+
 
 /* Win32PostMsg (#919) */
 BOOL32 CDECL os2_WinPostMsg(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
@@ -501,20 +926,22 @@ fflush(stdout);
                         (WPARAM)mp1, (LPARAM)mp2) ? TRUE : FALSE;
 }
 
-/* Win32SendDlgItemMsg (#903) */
-ULONG CDECL os2_WinSendDlgItemMsg(ULONG hwndDlg, ULONG idItem, ULONG msg,
-                                  ULONG mp1, ULONG mp2) {
-    HWND item;
-    if (!hwndDlg) return 0;
-    item = GetDlgItem((HWND)(uintptr_t)hwndDlg, (int)idItem);
-    if (!item) return 0;
-    return (ULONG)SendMessageA(item, (UINT)translate_os2_msg_to_win32(msg), (WPARAM)mp1, (LPARAM)mp2);
-}
-
 /* Win32DefDlgProc (#910) */
 ULONG CDECL os2_WinDefDlgProc(ULONG hwndDlg, ULONG msg, ULONG mp1, ULONG mp2) {
-    /* Never recall pfnDlg to avoid infinite recursion! */
-    if (msg == 0x0020) { /* OS2_WM_COMMAND: DID_OK (1) ou DID_CANCEL (2) */
+    if (msg == 0x0023U) { /* OS2_WM_PAINT: valida a janela se o guest não chamou WinBeginPaint */
+        HWND h = (HWND)(uintptr_t)hwndDlg;
+        if (h && GetUpdateRect(h, NULL, FALSE)) {
+            PAINTSTRUCT ps;
+            BeginPaint(h, &ps);
+            EndPaint(h, &ps);
+        }
+        return 0;
+    }
+    if (msg == 0x0022U) { /* OS2_WM_HELP */
+        check_and_dispatch_help_msg(0x00001001U, 0x0222U, mp1 & 0xFFFFU);
+        return 0;
+    }
+    if (msg == 0x0020U) { /* OS2_WM_COMMAND: DID_OK (1) ou DID_CANCEL (2) */
         ULONG id = mp1 & 0xFFFFU;
         if (id == 1 || id == 2) {
             os2_WinDismissDlg(hwndDlg, id);
@@ -722,6 +1149,24 @@ LONG CDECL os2_WinLoadMessage(ULONG hab, ULONG hmod, ULONG idMessage, LONG cchMa
     return 0;
 }
 
+/* Win32QueryDlgItemText (#815) */
+LONG CDECL os2_WinQueryDlgItemText(ULONG hwndDlg, ULONG idItem, LONG cchBufferMax, PSZ pszBuffer) {
+    if (!pszBuffer || cchBufferMax <= 0) return 0;
+    pszBuffer[0] = '\0';
+    if (!hwndDlg) return 0;
+    HWND item = GetDlgItem((HWND)(uintptr_t)hwndDlg, (int)idItem);
+    if (!item) return 0;
+    return (LONG)GetWindowTextA(item, (LPSTR)pszBuffer, (int)cchBufferMax);
+}
+
+/* Win32SetDlgItemText (#859) */
+BOOL32 CDECL os2_WinSetDlgItemText(ULONG hwndDlg, ULONG idItem, const char *pszText) {
+    if (!hwndDlg) return FALSE;
+    HWND item = GetDlgItem((HWND)(uintptr_t)hwndDlg, (int)idItem);
+    if (!item) return FALSE;
+    return SetWindowTextA(item, pszText ? pszText : "") ? TRUE : FALSE;
+}
+
 /* =========================================================================
  * 32-BIT LX THUNKS (CPU386_STATE)
  * ========================================================================= */
@@ -850,6 +1295,16 @@ uint32_t CDECL os2_Win32ProcessDlg(CPU386_STATE *cpu) {
 uint32_t CDECL os2_Win32LoadMessage(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return (uint32_t)os2_WinLoadMessage(args[0], args[1], args[2], (LONG)args[3], (PSZ)(uintptr_t)args[4]);
+}
+
+uint32_t CDECL os2_Win32QueryDlgItemText(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinQueryDlgItemText(args[0], args[1], (LONG)args[2], (PSZ)(uintptr_t)args[3]);
+}
+
+uint32_t CDECL os2_Win32SetDlgItemText(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinSetDlgItemText(args[0], args[1], (const char *)(uintptr_t)args[2]);
 }
 
 /* =========================================================================
