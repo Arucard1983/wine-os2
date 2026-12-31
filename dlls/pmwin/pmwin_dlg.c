@@ -75,6 +75,11 @@ typedef struct {
     PVOID pCtlData;
 } OS2_WNDPARAMS;
 
+typedef struct _OS2_POINTL {
+    LONG x;
+    LONG y;
+} OS2_POINTL, *POS2_POINTL;
+
 #pragma pack(pop)
 
 /* Search a control by ID from parent window */
@@ -484,8 +489,6 @@ static const char *map_os2_ctrl_class(const uint8_t *base, uint32_t rsrc_size, c
 }
 
 
-
-
 static ULONG dispatch_to_os2_proc(HWND hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
     uint16_t wp16_sel = (uint16_t)(uintptr_t)GetPropA(hwnd, "WineOS2Wp16Sel");
     uint16_t wp16_off = (uint16_t)(uintptr_t)GetPropA(hwnd, "WineOS2Wp16Off");
@@ -516,6 +519,13 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
         }
     }
 
+    if (!pfnSub && !pfnDlg && !wp16_sel && !wp16_off) {
+    HWND hClient = GetDlgItem(hwnd, 0x8008);
+    if (hClient && (msg == WM_COMMAND || msg == WM_CLOSE || msg == WM_CHAR)) {
+        return SendMessageA(hClient, msg, wParam, lParam);
+    }
+} 
+   
     if (pfnSub || pfnDlg || wp16_sel || wp16_off) {
         switch (msg) {
             case WM_PAINT:
@@ -814,7 +824,113 @@ static void create_os2_dialog_controls(HWND hwndDlg, const uint8_t *base, uint32
     );
 }
 
+static ULONG os2_WinLoadDlgInternal(ULONG hwndParent, ULONG hwndOwner,
+                                    PVOID pfnDlgProc32, uint16_t wp16_sel, uint16_t wp16_off,
+                                    ULONG hmod, ULONG idDlg, ULONG createParams) {
+    HWND parent = (hwndParent <= 2) ? NULL : (HWND)(uintptr_t)hwndParent;
+    HWND owner  = (hwndOwner  <= 2) ? NULL : (HWND)(uintptr_t)hwndOwner;
+    HWND hwndDlg;
+    HMODULE hCore;
+    PFN_wineos2_find_lx_resource pfnFindRsrc;
+    uint32_t rsrc_size = 0;
+    const uint8_t *base;
 
+    ensure_pm_frame_class();
+
+    hwndDlg = CreateWindowExA(
+        WS_EX_DLGMODALFRAME, "WineOS2PMFrame", "OS/2 Dialog",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
+        CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
+        owner ? owner : parent, NULL, GetModuleHandleA(NULL), NULL
+    );
+
+    if (!hwndDlg) return 0;
+
+    if (pfnDlgProc32) {
+        SetPropA(hwndDlg, "WineOS2DlgProc", (HANDLE)pfnDlgProc32);
+    }
+    if (wp16_sel || wp16_off) {
+        SetPropA(hwndDlg, "WineOS2Wp16Sel", (HANDLE)(uintptr_t)wp16_sel);
+        SetPropA(hwndDlg, "WineOS2Wp16Off", (HANDLE)(uintptr_t)wp16_off);
+    }
+
+    hCore = GetModuleHandleA(NULL);
+    pfnFindRsrc = hCore
+        ? (PFN_wineos2_find_lx_resource)GetProcAddress(hCore, "wineos2_find_lx_resource")
+        : NULL;
+    base = pfnFindRsrc
+        ? (const uint8_t *)pfnFindRsrc(OS2_RT_DIALOG, (uint16_t)idDlg, &rsrc_size)
+        : NULL;
+
+    printf("[PMWIN] WinLoadDlg id=%u proc32=%p proc16=%04X:%04X owner=0x%08X rsrc=%p size=%u\n",
+           idDlg, pfnDlgProc32, wp16_sel, wp16_off, hwndOwner, base, rsrc_size);
+    fflush(stdout);
+
+    if (base && rsrc_size >= sizeof(OS2_DLGTEMPLATE)) {
+        create_os2_dialog_controls(hwndDlg, base, rsrc_size);
+    }
+
+    if (wp16_sel || wp16_off) {
+        pmwin_call_wndproc16(wp16_sel, wp16_off,
+                             (ULONG)(uintptr_t)hwndDlg,
+                             OS2_WM_INITDLG,
+                             hwndOwner,
+                             createParams);
+    } else if (pfnDlgProc32) {
+        os2_386_call_guest(pfnDlgProc32, 4,
+                           (uint32_t)(uintptr_t)hwndDlg,
+                           OS2_WM_INITDLG,
+                           (uint32_t)hwndOwner,
+                           createParams);
+    }
+
+    InvalidateRect(hwndDlg, NULL, TRUE);
+    return (ULONG)(uintptr_t)hwndDlg;
+}
+
+static ULONG os2_WinDlgBoxInternal(ULONG hwndParent, ULONG hwndOwner,
+                                   PVOID pfnDlgProc32, uint16_t wp16_sel, uint16_t wp16_off,
+                                   ULONG hmod, ULONG idDlg, ULONG createParams) {
+    HWND hOwner = (hwndOwner > 2) ? (HWND)(uintptr_t)hwndOwner : NULL;
+    ULONG hwndDlg = os2_WinLoadDlgInternal(hwndParent, hwndOwner, pfnDlgProc32, wp16_sel, wp16_off, hmod, idDlg, createParams);
+    if (!hwndDlg) return 0xFFFFFFFFU; /* DID_ERROR */
+
+    HWND hDlg = (HWND)(uintptr_t)hwndDlg;
+    SetPropA(hDlg, "WineOS2DlgDone",   (HANDLE)(uintptr_t)0);
+    SetPropA(hDlg, "WineOS2DlgResult", (HANDLE)(uintptr_t)0);
+
+    if (hOwner && IsWindow(hOwner)) {
+        EnableWindow(hOwner, FALSE);
+    }
+
+    MSG msg;
+    while (IsWindow(hDlg) && !GetPropA(hDlg, "WineOS2DlgDone")) {
+        BOOL ret = GetMessageA(&msg, NULL, 0, 0);
+        if (ret <= 0) {
+            if (ret == 0) PostQuitMessage((int)msg.wParam);
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+
+    ULONG result = (ULONG)(uintptr_t)GetPropA(hDlg, "WineOS2DlgResult");
+
+    if (hOwner && IsWindow(hOwner)) {
+        EnableWindow(hOwner, TRUE);
+        SetActiveWindow(hOwner);
+    }
+
+    if (IsWindow(hDlg)) {
+        RemovePropA(hDlg, "WineOS2DlgDone");
+        RemovePropA(hDlg, "WineOS2DlgResult");
+        RemovePropA(hDlg, "WineOS2Wp16Sel");
+        RemovePropA(hDlg, "WineOS2Wp16Off");
+        DestroyWindow(hDlg);
+    }
+
+    return result;
+}
 extern ULONG CDECL os2_WinDefWindowProc(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 
 /* Win32CalcFrameRect (#704) */
@@ -1027,103 +1143,17 @@ ULONG CDECL os2_WinDefDlgProc(ULONG hwndDlg, ULONG msg, ULONG mp1, ULONG mp2) {
     return os2_WinDefWindowProc(hwndDlg, msg, mp1, mp2);
 }
 
-
 /* Win32LoadDlg (#924) */
 ULONG CDECL os2_WinLoadDlg(ULONG hwndParent, ULONG hwndOwner, PVOID pfnDlgProc,
                            ULONG hmod, ULONG idDlg, PVOID pCreateParams) {
-    HWND parent = (hwndParent <= 2) ? NULL : (HWND)(uintptr_t)hwndParent;
-    HWND owner  = (hwndOwner  <= 2) ? NULL : (HWND)(uintptr_t)hwndOwner;
-    HWND hwndDlg;
-    HMODULE hCore;
-    PFN_wineos2_find_lx_resource pfnFindRsrc;
-    uint32_t rsrc_size = 0;
-    const uint8_t *base;
-
-    ensure_pm_frame_class();
-
-    hwndDlg = CreateWindowExA(
-        WS_EX_DLGMODALFRAME, "WineOS2PMFrame", "OS/2 Dialog",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
-        owner ? owner : parent, NULL, GetModuleHandleA(NULL), NULL
-    );
-
-    if (!hwndDlg) return 0;
-
-    if (pfnDlgProc) {
-        SetPropA(hwndDlg, "WineOS2DlgProc", (HANDLE)pfnDlgProc);
-    }
-
-    hCore = GetModuleHandleA(NULL);
-    pfnFindRsrc = hCore
-        ? (PFN_wineos2_find_lx_resource)GetProcAddress(hCore, "wineos2_find_lx_resource")
-        : NULL;
-    base = pfnFindRsrc
-        ? (const uint8_t *)pfnFindRsrc(OS2_RT_DIALOG, (uint16_t)idDlg, &rsrc_size)
-        : NULL;
-
-    printf("[PMWIN] WinLoadDlg id=%u pfnDlgProc=%p owner=0x%08X rsrc=%p size=%u\n",
-           idDlg, pfnDlgProc, hwndOwner, base, rsrc_size);
-    fflush(stdout);
-
-    if (base && rsrc_size >= sizeof(OS2_DLGTEMPLATE)) {
-        create_os2_dialog_controls(hwndDlg, base, rsrc_size);
-    }
-
-    if (pfnDlgProc) {
-        os2_386_call_guest(pfnDlgProc, 4,
-                           (uint32_t)(uintptr_t)hwndDlg,
-                           OS2_WM_INITDLG,
-                           (uint32_t)hwndOwner,
-                           (uint32_t)(uintptr_t)pCreateParams);
-    }
-
-    InvalidateRect(hwndDlg, NULL, TRUE);
-    return (ULONG)(uintptr_t)hwndDlg;
+    return os2_WinLoadDlgInternal(hwndParent, hwndOwner, pfnDlgProc, 0, 0, hmod, idDlg, (ULONG)(uintptr_t)pCreateParams);
 }
 
 /* Win32DlgBox (#923) */
 ULONG CDECL os2_WinDlgBox(ULONG hwndParent, ULONG hwndOwner, PVOID pfnDlgProc,
                           ULONG hmod, ULONG idDlg, PVOID pCreateParams) {
-    HWND hOwner = (hwndOwner > 2) ? (HWND)(uintptr_t)hwndOwner : NULL;
-    ULONG hwndDlg = os2_WinLoadDlg(hwndParent, hwndOwner, pfnDlgProc, hmod, idDlg, pCreateParams);
-    if (!hwndDlg) return 0xFFFFFFFFU; /* DID_ERROR */
-
-    HWND hDlg = (HWND)(uintptr_t)hwndDlg;
-    SetPropA(hDlg, "WineOS2DlgDone",   (HANDLE)(uintptr_t)0);
-    SetPropA(hDlg, "WineOS2DlgResult", (HANDLE)(uintptr_t)0);
-
-    if (hOwner && IsWindow(hOwner)) {
-        EnableWindow(hOwner, FALSE);
-    }
-
-    MSG msg;
-    while (IsWindow(hDlg) && !GetPropA(hDlg, "WineOS2DlgDone")) {
-        BOOL ret = GetMessageA(&msg, NULL, 0, 0);
-        if (ret <= 0) {
-            if (ret == 0) PostQuitMessage((int)msg.wParam);
-            break;
-        }
-        TranslateMessage(&msg);
-        DispatchMessageA(&msg);
-    }
-
-    ULONG result = (ULONG)(uintptr_t)GetPropA(hDlg, "WineOS2DlgResult");
-
-    if (hOwner && IsWindow(hOwner)) {
-        EnableWindow(hOwner, TRUE);
-        SetActiveWindow(hOwner);
-    }
-
-    if (IsWindow(hDlg)) {
-        RemovePropA(hDlg, "WineOS2DlgDone");
-        RemovePropA(hDlg, "WineOS2DlgResult");
-        DestroyWindow(hDlg);
-    }
-
-    return result;
+    return os2_WinDlgBoxInternal(hwndParent, hwndOwner, pfnDlgProc, 0, 0, hmod, idDlg, (ULONG)(uintptr_t)pCreateParams);
 }
-
 
 /* Win32SubclassWindow (#929) */
 PVOID CDECL os2_WinSubclassWindow(ULONG hwnd, PVOID pfnwp) {
@@ -1242,6 +1272,100 @@ BOOL32 CDECL os2_WinSetDlgItemText(ULONG hwndDlg, ULONG idItem, const char *pszT
     if (!item) return FALSE;
     return SetWindowTextA(item, pszText ? pszText : "") ? TRUE : FALSE;
 }
+
+/* Win32CreateDlg (#922) - Cria diálogo a partir de um DLGTEMPLATE em memória */
+ULONG CDECL os2_WinCreateDlg(ULONG hwndParent, ULONG hwndOwner, PVOID pfnDlgProc,
+                             PVOID pdlgt, PVOID pCreateParams) {
+    HWND parent = (hwndParent <= 2) ? NULL : (HWND)(uintptr_t)hwndParent;
+    HWND owner  = (hwndOwner  <= 2) ? NULL : (HWND)(uintptr_t)hwndOwner;
+    const OS2_DLGTEMPLATE *tmpl = (const OS2_DLGTEMPLATE *)pdlgt;
+
+    ensure_pm_frame_class();
+
+    HWND hwndDlg = CreateWindowExA(
+        WS_EX_DLGMODALFRAME, "WineOS2PMFrame", "OS/2 Dialog",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
+        CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
+        owner ? owner : parent, NULL, GetModuleHandleA(NULL), NULL
+    );
+    if (!hwndDlg) return 0;
+
+    if (pfnDlgProc) {
+        SetPropA(hwndDlg, "WineOS2DlgProc", (HANDLE)pfnDlgProc);
+    }
+
+    if (tmpl && tmpl->cbTemplate >= sizeof(OS2_DLGTEMPLATE)) {
+        create_os2_dialog_controls(hwndDlg, (const uint8_t *)tmpl, tmpl->cbTemplate);
+    }
+
+    if (pfnDlgProc) {
+        os2_386_call_guest(pfnDlgProc, 4,
+                           (uint32_t)(uintptr_t)hwndDlg,
+                           OS2_WM_INITDLG,
+                           (uint32_t)hwndOwner,
+                           (uint32_t)(uintptr_t)pCreateParams);
+    }
+
+    InvalidateRect(hwndDlg, NULL, TRUE);
+    return (ULONG)(uintptr_t)hwndDlg;
+}
+
+/* Win32SetDlgItemShort (#858) */
+BOOL32 CDECL os2_WinSetDlgItemShort(ULONG hwndDlg, ULONG idItem, USHORT usValue, BOOL32 fSigned) {
+    char buf[32];
+    if (!hwndDlg) return FALSE;
+    HWND item = pmwin_find_dlg_item_recursive((HWND)(uintptr_t)hwndDlg, (int)idItem, 0);
+    if (!item) return FALSE;
+
+    if (fSigned) {
+        snprintf(buf, sizeof(buf), "%d", (int)(int16_t)usValue);
+    } else {
+        snprintf(buf, sizeof(buf), "%u", (unsigned int)usValue);
+    }
+    return SetWindowTextA(item, buf) ? TRUE : FALSE;
+}
+
+/* Win32QueryDlgItemShort (#814) */
+BOOL32 CDECL os2_WinQueryDlgItemShort(ULONG hwndDlg, ULONG idItem, PUSHORT pusValue, BOOL32 fSigned) {
+    char buf[64] = {0};
+    char *endptr = NULL;
+    if (!hwndDlg || !pusValue) return FALSE;
+    HWND item = pmwin_find_dlg_item_recursive((HWND)(uintptr_t)hwndDlg, (int)idItem, 0);
+    if (!item) return FALSE;
+
+    GetWindowTextA(item, buf, sizeof(buf));
+    if (fSigned) {
+        long val = strtol(buf, &endptr, 10);
+        if (endptr == buf) return FALSE;
+        *pusValue = (USHORT)(int16_t)val;
+    } else {
+        unsigned long val = strtoul(buf, &endptr, 10);
+        if (endptr == buf) return FALSE;
+        *pusValue = (USHORT)val;
+    }
+    return TRUE;
+}
+
+/* Win32MapDlgPoints (#787) - Converte Dialog Units (DLUs) <-> Pixels */
+BOOL32 CDECL os2_WinMapDlgPoints(ULONG hwndDlg, POS2_POINTL prgptl, ULONG cwpt, BOOL32 fCalcWindow) {
+    (void)hwndDlg;
+    if (!prgptl || cwpt == 0) return FALSE;
+
+    /* Escala coerente com create_os2_dialog_controls (scale_x = 2.0, scale_y = 2.0) */
+    for (ULONG i = 0; i < cwpt; i++) {
+        if (fCalcWindow) {
+            /* Dialog units -> Window pixels */
+            prgptl[i].x = prgptl[i].x * 2;
+            prgptl[i].y = prgptl[i].y * 2;
+        } else {
+            /* Window pixels -> Dialog units */
+            prgptl[i].x = prgptl[i].x / 2;
+            prgptl[i].y = prgptl[i].y / 2;
+        }
+    }
+    return TRUE;
+}
+
 
 /* =========================================================================
  * 32-BIT LX THUNKS (CPU386_STATE)
@@ -1383,6 +1507,32 @@ uint32_t CDECL os2_Win32SetDlgItemText(CPU386_STATE *cpu) {
     return (uint32_t)os2_WinSetDlgItemText(args[0], args[1], (const char *)(uintptr_t)args[2]);
 }
 
+uint32_t CDECL os2_Win32CreateDlg(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinCreateDlg(
+        args[0], args[1],
+        (PVOID)(uintptr_t)args[2],
+        (PVOID)(uintptr_t)args[3],
+        (PVOID)(uintptr_t)args[4]
+    );
+}
+
+uint32_t CDECL os2_Win32SetDlgItemShort(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinSetDlgItemShort(args[0], args[1], (USHORT)args[2], (BOOL32)args[3]);
+}
+
+uint32_t CDECL os2_Win32QueryDlgItemShort(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinQueryDlgItemShort(args[0], args[1], (PUSHORT)(uintptr_t)args[2], (BOOL32)args[3]);
+}
+
+uint32_t CDECL os2_Win32MapDlgPoints(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinMapDlgPoints(args[0], (POS2_POINTL)(uintptr_t)args[1], args[2], (BOOL32)args[3]);
+}
+
+
 /* =========================================================================
  * 16-BIT NE THUNKS (CPU286_Context - Pascal Calling Convention)
  * ========================================================================= */
@@ -1435,11 +1585,12 @@ uint16_t CDECL os2_Win16MessageBox(CPU286_Context *ctx) {
     return (uint16_t)os2_WinMessageBox(hwndParent, hwndOwner, pszText, pszCap, (ULONG)idWindow, (ULONG)flStyle);
 }
 
-/* Win16QueryAnchorBlock (Ord 161) -> 4 bytes */
+/* Win16QueryAnchorBlock (Ord 609) -> 4 bytes */
 uint32_t CDECL os2_Win16QueryAnchorBlock(CPU286_Context *ctx) {
     uint32_t hwnd = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
-    return (uint32_t)os2_WinQueryAnchorBlock(hwnd);
+    return cpu286_ret32(ctx, (uint32_t)os2_WinQueryAnchorBlock(hwnd));
 }
+
 
 /* Win16QuerySysValue (Ord 81) -> 6 bytes */
 uint32_t CDECL os2_Win16QuerySysValue(CPU286_Context *ctx) {
@@ -1533,6 +1684,7 @@ uint32_t CDECL os2_Win16QueryPresParam(CPU286_Context *ctx) {
 /* Win16DlgBox (Ord 125) -> 20 bytes:
  * USHORT APIENTRY WinDlgBox(HWND hwndParent, HWND hwndOwner, PFNWP pfnDlgProc, HMODULE hmod, USHORT idDlg, PVOID pCreateParams) */
 uint16_t CDECL os2_Win16DlgBox(CPU286_Context *ctx) {
+    pmwin_bind_cpu286(ctx);
     uint32_t hwndParent = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 16);
     uint32_t hwndOwner  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 12);
     uint16_t wp_sel     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
@@ -1542,6 +1694,190 @@ uint16_t CDECL os2_Win16DlgBox(CPU286_Context *ctx) {
     uint16_t prm_sel    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t prm_off    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
 
-    (void)wp_sel; (void)wp_off; (void)prm_sel; (void)prm_off;
-    return (uint16_t)os2_WinDlgBox(hwndParent, hwndOwner, NULL, (ULONG)hmod, (ULONG)idDlg, NULL);
+    uint32_t createParams = ((uint32_t)prm_sel << 16) | prm_off;
+    ULONG res = os2_WinDlgBoxInternal(hwndParent, hwndOwner, NULL, wp_sel, wp_off, (ULONG)hmod, (ULONG)idDlg, createParams);
+    pmwin_bind_cpu286(ctx);
+    return (uint16_t)res;
+}
+
+/* Win16LoadDlg (Ord 122) -> 20 bytes:
+ * HWND APIENTRY WinLoadDlg(HWND hwndParent, HWND hwndOwner, PFNWP pfnDlgProc, HMODULE hmod, USHORT idDlg, PVOID pCreateParams) */
+uint32_t CDECL os2_Win16LoadDlg(CPU286_Context *ctx) {
+    pmwin_bind_cpu286(ctx);
+    uint32_t hwndParent = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 16);
+    uint32_t hwndOwner  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 12);
+    uint16_t wp_sel     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t wp_off     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t hmod       = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t idDlg      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t prm_sel    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t prm_off    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    uint32_t createParams = ((uint32_t)prm_sel << 16) | prm_off;
+    ULONG hwndDlg = os2_WinLoadDlgInternal(hwndParent, hwndOwner, NULL, wp_sel, wp_off,
+                                           (ULONG)hmod, (ULONG)idDlg, createParams);
+    pmwin_bind_cpu286(ctx);
+    return cpu286_ret32(ctx, (uint32_t)hwndDlg);
+}
+
+/* Win16CreateDlg (Ord 123) -> 24 bytes:
+ * HWND APIENTRY WinCreateDlg(HWND hwndParent, HWND hwndOwner, PFNWP pfnDlgProc, PDLGTEMPLATE pdlgt, PVOID pCreateParams) */
+uint32_t CDECL os2_Win16CreateDlg(CPU286_Context *ctx) {
+    pmwin_bind_cpu286(ctx);
+    uint32_t hwndParent = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 20);
+    uint32_t hwndOwner  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 16);
+    uint16_t wp_sel     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 14);
+    uint16_t wp_off     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 12);
+    uint16_t tpl_sel    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t tpl_off    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t prm_sel    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t prm_off    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    /* Nota: em OS/2 1.x WinCreateDlg tem 5 params = 20 bytes (HWND(4)+HWND(4)+PFNWP(4)+PDLGT(4)+PVOID(4)).
+       Ajusta se a assinatura tiver flags extra. Aqui está o layout padrão de 20 bytes: */
+    hwndParent = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 16);
+    hwndOwner  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 12);
+    wp_sel     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    wp_off     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    tpl_sel    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    tpl_off    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    prm_sel    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    prm_off    = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    HWND parent = (hwndParent <= 2) ? NULL : (HWND)(uintptr_t)hwndParent;
+    HWND owner  = (hwndOwner  <= 2) ? NULL : (HWND)(uintptr_t)hwndOwner;
+    const OS2_DLGTEMPLATE *tmpl = (tpl_sel || tpl_off) ? (const OS2_DLGTEMPLATE *)mode16to32(tpl_sel, tpl_off) : NULL;
+
+    ensure_pm_frame_class();
+    HWND hwndDlg = CreateWindowExA(
+        WS_EX_DLGMODALFRAME, "WineOS2PMFrame", "OS/2 Dialog",
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
+        CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
+        owner ? owner : parent, NULL, GetModuleHandleA(NULL), NULL
+    );
+    if (!hwndDlg) return cpu286_ret32(ctx, 0);
+
+    if (wp_sel || wp_off) {
+        SetPropA(hwndDlg, "WineOS2Wp16Sel", (HANDLE)(uintptr_t)wp_sel);
+        SetPropA(hwndDlg, "WineOS2Wp16Off", (HANDLE)(uintptr_t)wp_off);
+    }
+    if (tmpl && tmpl->cbTemplate >= sizeof(OS2_DLGTEMPLATE)) {
+        create_os2_dialog_controls(hwndDlg, (const uint8_t *)tmpl, tmpl->cbTemplate);
+    }
+    if (wp_sel || wp_off) {
+        uint32_t createParams = ((uint32_t)prm_sel << 16) | prm_off;
+        pmwin_call_wndproc16(wp_sel, wp_off, (ULONG)(uintptr_t)hwndDlg, OS2_WM_INITDLG, hwndOwner, createParams);
+    }
+    pmwin_bind_cpu286(ctx);
+    return cpu286_ret32(ctx, (uint32_t)(uintptr_t)hwndDlg);
+}
+
+/* Win16ProcessDlg (Ord 124) -> 4 bytes:
+ * USHORT APIENTRY WinProcessDlg(HWND hwndDlg) */
+uint16_t CDECL os2_Win16ProcessDlg(CPU286_Context *ctx) {
+    pmwin_bind_cpu286(ctx);
+    uint32_t hwndDlg = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    ULONG res = os2_WinProcessDlg(hwndDlg);
+    pmwin_bind_cpu286(ctx);
+    return (uint16_t)res;
+}
+
+/* Win16SetDlgItemShort (Ord 128) -> 10 bytes:
+ * BOOL APIENTRY WinSetDlgItemShort(HWND hwndDlg, USHORT idItem, USHORT usValue, BOOL fSigned) */
+uint16_t CDECL os2_Win16SetDlgItemShort(CPU286_Context *ctx) {
+    uint32_t hwndDlg = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t idItem  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t usValue = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fSigned = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinSetDlgItemShort(hwndDlg, (ULONG)idItem, usValue, (BOOL32)fSigned) ? 1 : 0;
+}
+
+/* Win16QueryDlgItemShort (Ord 129) -> 12 bytes:
+ * BOOL APIENTRY WinQueryDlgItemShort(HWND hwndDlg, USHORT idItem, PSHORT psResult, BOOL fSigned) */
+uint16_t CDECL os2_Win16QueryDlgItemShort(CPU286_Context *ctx) {
+    uint32_t hwndDlg = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t idItem  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t res_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t res_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fSigned = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    PUSHORT pusVal = (res_sel || res_off) ? (PUSHORT)mode16to32(res_sel, res_off) : NULL;
+    return os2_WinQueryDlgItemShort(hwndDlg, (ULONG)idItem, pusVal, (BOOL32)fSigned) ? 1 : 0;
+}
+
+/* Win16MapDlgPoints (Ord 130) -> 12 bytes:
+ * BOOL APIENTRY WinMapDlgPoints(HWND hwndDlg, PPOINTL prgptl, USHORT cwpt, BOOL fCalcWindow) */
+uint16_t CDECL os2_Win16MapDlgPoints(CPU286_Context *ctx) {
+    uint32_t hwndDlg     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t pt_sel      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t pt_off      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t cwpt        = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fCalcWindow = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    POS2_POINTL prgptl = (pt_sel || pt_off) ? (POS2_POINTL)mode16to32(pt_sel, pt_off) : NULL;
+    return os2_WinMapDlgPoints(hwndDlg, prgptl, (ULONG)cwpt, (BOOL32)fCalcWindow) ? 1 : 0;
+}
+
+/* Win16SubclassWindow (Ord 37) -> 8 bytes:
+ * PFNWP APIENTRY WinSubclassWindow(HWND hwnd, PFNWP pfnwp) */
+uint32_t CDECL os2_Win16SubclassWindow(CPU286_Context *ctx) {
+    uint32_t hwnd   = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t wp_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t wp_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    HWND target = (HWND)(uintptr_t)hwnd;
+    if (!target) return cpu286_ret32(ctx, 0);
+
+    uint16_t prev_sel = (uint16_t)(uintptr_t)GetPropA(target, "WineOS2Wp16Sel");
+    uint16_t prev_off = (uint16_t)(uintptr_t)GetPropA(target, "WineOS2Wp16Off");
+
+    SetPropA(target, "WineOS2Wp16Sel", (HANDLE)(uintptr_t)wp_sel);
+    SetPropA(target, "WineOS2Wp16Off", (HANDLE)(uintptr_t)wp_off);
+
+    uint32_t prev_far = ((uint32_t)prev_sel << 16) | prev_off;
+    return cpu286_ret32(ctx, prev_far);
+}
+
+/* Win16QueryDlgItemText (Ord 135) -> 12 bytes */
+uint16_t CDECL os2_Win16QueryDlgItemText(CPU286_Context *ctx) {
+    uint32_t hwndDlg      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t idItem       = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    int16_t  cchBufferMax = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t buf_sel      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t buf_off      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    PSZ pszBuffer         = (buf_sel || buf_off) ? (PSZ)mode16to32(buf_sel, buf_off) : NULL;
+    return (uint16_t)os2_WinQueryDlgItemText(hwndDlg, (ULONG)idItem, (LONG)cchBufferMax, pszBuffer);
+}
+
+/* Win16SetDlgItemText (Ord 134) -> 10 bytes */
+uint16_t CDECL os2_Win16SetDlgItemText(CPU286_Context *ctx) {
+    uint32_t hwndDlg = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t idItem  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t txt_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t txt_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    const char *psz  = (txt_sel || txt_off) ? (const char *)mode16to32(txt_sel, txt_off) : NULL;
+    return os2_WinSetDlgItemText(hwndDlg, (ULONG)idItem, psz) ? 1 : 0;
+}
+
+/* Win16LoadString (Ord 157) -> 14 bytes */
+uint16_t CDECL os2_Win16LoadString(CPU286_Context *ctx) {
+    uint32_t hab      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t hmod     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t idString = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    int16_t  cchMax   = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t buf_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t buf_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    PSZ pszBuffer     = (buf_sel || buf_off) ? (PSZ)mode16to32(buf_sel, buf_off) : NULL;
+    return (uint16_t)os2_WinLoadString(hab, (ULONG)hmod, (ULONG)idString, (LONG)cchMax, pszBuffer);
+}
+
+/* Win16LoadMessage (Ord 158) -> 14 bytes */
+uint16_t CDECL os2_Win16LoadMessage(CPU286_Context *ctx) {
+    uint32_t hab       = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t hmod      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t idMessage = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    int16_t  cchMax    = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t buf_sel   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t buf_off   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    PSZ pszBuffer      = (buf_sel || buf_off) ? (PSZ)mode16to32(buf_sel, buf_off) : NULL;
+    return (uint16_t)os2_WinLoadMessage(hab, (ULONG)hmod, (ULONG)idMessage, (LONG)cchMax, pszBuffer);
 }

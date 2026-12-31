@@ -1417,28 +1417,19 @@ uint16_t CDECL os2_Win16QueryWindowProcess(CPU286_Context *ctx) {
     return rc ? 1 : 0;
 }
 
-/* Win16SetCapture (Ord 75) -> 6 bytes: (HWND hwndDesktop, HWND hwnd) */
+/* Win16SetCapture (Ord 75) -> 8 bytes: (HWND hwndDesktop, HWND hwnd) */
 uint16_t CDECL os2_Win16SetCapture(CPU286_Context *ctx) {
-    uint32_t hwndDesktop = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
-    uint16_t hwnd_lo     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
-    /* Nota: em OS/2 1.x hwnd é 32 bits, logo total são 8 bytes (hwndDesktop=4B + hwnd=4B) */
+    uint32_t hwndDesktop = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
     uint32_t hwnd        = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
-    hwndDesktop          = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
-    (void)hwnd_lo;
     return os2_WinSetCapture(hwndDesktop, hwnd) ? 1 : 0;
 }
 
-/* Win16StartTimer (Ord 84) -> 10 bytes: (HAB hab, HWND hwnd, USHORT idTimer, USHORT dtTimeout) */
+/* Win16StartTimer (Ord 84) -> 12 bytes: (HAB hab, HWND hwnd, USHORT idTimer, USHORT dtTimeout) */
 uint16_t CDECL os2_Win16StartTimer(CPU286_Context *ctx) {
-    uint32_t hab       = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
-    uint32_t hwnd      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
-    uint16_t idTimer   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 1); /* Corrigido abaixo */
+    uint32_t hab       = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint32_t hwnd      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t idTimer   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t dtTimeout = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
-    /* Offsets exatos (HAB=4B, HWND=4B, idTimer=2B, dtTimeout=2B -> Total 12 bytes) */
-    hab       = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 8);
-    hwnd      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
-    idTimer   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
-    dtTimeout = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
     return (uint16_t)os2_WinStartTimer(hab, hwnd, (ULONG)idTimer, (ULONG)dtTimeout);
 }
 
@@ -1497,4 +1488,149 @@ uint16_t CDECL os2_Win16QueryPointerPos(CPU286_Context *ctx) {
     uint16_t pt_off      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
     POS2_POINTL pptl     = (pt_sel || pt_off) ? (POS2_POINTL)mode16to32(pt_sel, pt_off) : NULL;
     return os2_WinQueryPointerPos(hwndDesktop, pptl) ? 1 : 0;
+}
+
+/* Win16CreateWindow (Ord 6) -> 38 bytes:
+ * HWND APIENTRY WinCreateWindow(HWND hwndParent, PSZ pszClass, PSZ pszName, ULONG flStyle,
+ *                               SHORT x, SHORT y, SHORT cx, SHORT cy,
+ *                               HWND hwndOwner, HWND hwndInsertBehind, USHORT id,
+ *                               PVOID pCtlData, PVOID pPresParams) */
+uint32_t CDECL os2_Win16CreateWindow(CPU286_Context *ctx) {
+    pmwin_bind_cpu286(ctx);
+    uint32_t hwndParent       = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 34);
+    uint16_t cls_sel          = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 32);
+    uint16_t cls_off          = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 30);
+    uint16_t nam_sel          = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 28);
+    uint16_t nam_off          = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 26);
+    uint32_t flStyle          = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 22);
+    int16_t  x                = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 20);
+    int16_t  y                = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 18);
+    int16_t  cx               = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 16);
+    int16_t  cy               = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 14);
+    uint32_t hwndOwner        = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint32_t hwndInsertBehind = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t id               = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t ctl_sel          = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t ctl_off          = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    /* Nota: pPresParams (4B) foi introduzido no OS/2 1.2/1.3 (42 bytes total).
+       Se o programa passar 42 bytes, ajusta param_bytes no pmwin_main.c */
+
+    const char *pszClass = (cls_sel == 0xFFFF)
+        ? (const char *)(uintptr_t)(0xFFFF0000U | cls_off)
+        : ((cls_sel || cls_off) ? (const char *)mode16to32(cls_sel, cls_off) : NULL);
+    const char *pszName  = (nam_sel || nam_off) ? (const char *)mode16to32(nam_sel, nam_off) : NULL;
+    PVOID pCtlData       = (ctl_sel || ctl_off) ? mode16to32(ctl_sel, ctl_off) : NULL;
+
+    ULONG hwnd = os2_WinCreateWindow(hwndParent, pszClass, pszName, flStyle,
+                                     (LONG)x, (LONG)y, (LONG)cx, (LONG)cy,
+                                     hwndOwner, hwndInsertBehind, (ULONG)id, pCtlData, NULL);
+    return cpu286_ret32(ctx, (uint32_t)hwnd);
+}
+
+/* Win16EnableWindow (Ord 11) -> 6 bytes */
+uint16_t CDECL os2_Win16EnableWindow(CPU286_Context *ctx) {
+    uint32_t hwnd    = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fEnable = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinEnableWindow(hwnd, (BOOL32)fEnable) ? 1 : 0;
+}
+
+/* Win16EnableWindowUpdate (Ord 14) -> 8 bytes */
+uint16_t CDECL os2_Win16EnableWindowUpdate(CPU286_Context *ctx) {
+    uint32_t hwnd     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t fEnable  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fVisible = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinEnableWindowUpdate(hwnd, (BOOL32)fEnable, (BOOL32)fVisible) ? 1 : 0;
+}
+
+/* Win16QueryDesktopWindow (Ord 1) -> 4 bytes */
+uint32_t CDECL os2_Win16QueryDesktopWindow(CPU286_Context *ctx) {
+    uint32_t hab = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return cpu286_ret32(ctx, (uint32_t)os2_WinQueryDesktopWindow(hab));
+}
+
+/* Win16QueryWindowDC (Ord 265) -> 4 bytes */
+uint32_t CDECL os2_Win16QueryWindowDC(CPU286_Context *ctx) {
+    uint32_t hwnd = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return cpu286_ret32(ctx, (uint32_t)os2_WinQueryWindowDC(hwnd));
+}
+
+/* Win16GetPS (Ord 43) -> 4 bytes */
+uint32_t CDECL os2_Win16GetPS(CPU286_Context *ctx) {
+    uint32_t hwnd = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return cpu286_ret32(ctx, (uint32_t)os2_WinGetPS(hwnd));
+}
+
+/* Win16ReleasePS (Ord 44) -> 4 bytes */
+uint16_t CDECL os2_Win16ReleasePS(CPU286_Context *ctx) {
+    uint32_t hps = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinReleasePS(hps) ? 1 : 0;
+}
+
+/* Win16QueryWindowText (Ord 17) -> 10 bytes */
+uint16_t CDECL os2_Win16QueryWindowText(CPU286_Context *ctx) {
+    uint32_t hwnd         = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    int16_t  cchBufferMax = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t buf_sel      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t buf_off      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    PSZ pszBuffer         = (buf_sel || buf_off) ? (PSZ)mode16to32(buf_sel, buf_off) : NULL;
+    return (uint16_t)os2_WinQueryWindowText(hwnd, (LONG)cchBufferMax, pszBuffer);
+}
+
+/* Win16ShowCursor (Ord 100) -> 6 bytes */
+uint16_t CDECL os2_Win16ShowCursor(CPU286_Context *ctx) {
+    uint32_t hwnd  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fShow = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinShowCursor(hwnd, (BOOL32)fShow) ? 1 : 0;
+}
+
+/* Win16QueryCapture (Ord 76) -> 4 bytes */
+uint32_t CDECL os2_Win16QueryCapture(CPU286_Context *ctx) {
+    uint32_t hwndDesktop = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return cpu286_ret32(ctx, (uint32_t)os2_WinQueryCapture(hwndDesktop));
+}
+
+/* Win16GetKeyState (Ord 211) -> 6 bytes */
+uint16_t CDECL os2_Win16GetKeyState(CPU286_Context *ctx) {
+    uint32_t hwndDesktop = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    int16_t  vkey        = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+    return (uint16_t)os2_WinGetKeyState(hwndDesktop, (LONG)vkey);
+}
+
+/* Win16QuerySysPointer (Ord 91) -> 8 bytes */
+uint32_t CDECL os2_Win16QuerySysPointer(CPU286_Context *ctx) {
+    uint32_t hwndDesktop = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    int16_t  iptr        = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fLoad       = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return cpu286_ret32(ctx, (uint32_t)os2_WinQuerySysPointer(hwndDesktop, (LONG)iptr, (BOOL32)fLoad));
+}
+
+/* Win16ShowPointer (Ord 94) -> 6 bytes */
+uint16_t CDECL os2_Win16ShowPointer(CPU286_Context *ctx) {
+    uint32_t hwndDesktop = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fShow       = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinShowPointer(hwndDesktop, (BOOL32)fShow) ? 1 : 0;
+}
+
+/* Win16MapWindowPoints (Ord 36) -> 14 bytes */
+uint16_t CDECL os2_Win16MapWindowPoints(CPU286_Context *ctx) {
+    uint32_t hwndFrom = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint32_t hwndTo   = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t pt_sel   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t pt_off   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    int16_t  cwpt     = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+    PVOID prgptl      = (pt_sel || pt_off) ? mode16to32(pt_sel, pt_off) : NULL;
+    return os2_WinMapWindowPoints(hwndFrom, hwndTo, prgptl, (LONG)cwpt) ? 1 : 0;
+}
+
+/* Win16Alarm (Ord 138) -> 6 bytes */
+uint16_t CDECL os2_Win16Alarm(CPU286_Context *ctx) {
+    uint32_t hwndDesktop = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t rgfType     = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinAlarm(hwndDesktop, (ULONG)rgfType) ? 1 : 0;
+}
+
+/* Win16OpenWindowDC (Ord 41) -> 4 bytes */
+uint32_t CDECL os2_Win16OpenWindowDC(CPU286_Context *ctx) {
+    uint32_t hwnd = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return cpu286_ret32(ctx, (uint32_t)os2_WinOpenWindowDC(hwnd));
 }

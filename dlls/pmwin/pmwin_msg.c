@@ -206,6 +206,11 @@ static void pmwin_translate_os2_to_win32(POS2_QMSG pqmsg, MSG *wmsg) {
 extern ULONG CDECL os2_WinDefWindowProc(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 ULONG pmwin_call_wndproc16(uint16_t wp_sel, uint16_t wp_off,
                            ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
+
+    printf("[PMWIN] WndProc16 CALL %04X:%04X hwnd=0x%X msg=0x%04X mp1=0x%X mp2=0x%X\n",
+           wp_sel, wp_off, hwnd, msg, mp1, mp2);
+    fflush(stdout);
+
     CPU286_Context *ctx = pmwin_get_cpu286();
     if (!ctx || (!wp_sel && !wp_off)) {
         return os2_WinDefWindowProc(hwnd, msg, mp1, mp2);
@@ -288,12 +293,14 @@ BOOL32 CDECL os2_WinGetMsg(ULONG hab, POS2_QMSG pqmsg, ULONG hwndFilter,
     MSG msg;
     BOOL ret;
 
+    (void)hab;
     if (!pqmsg) return FALSE;
     memset(pqmsg, 0, sizeof(*pqmsg));
 
-    /* Do not pass msgFilterFirst/Last from OS/2 directly to Win32 to avoid
-     * infinite blocking due to incompatiblity of IDs; filter after translate them. */
     HWND hFilter = (hwndFilter <= 2) ? NULL : (HWND)(uintptr_t)hwndFilter;
+    if (hFilter && !IsWindow(hFilter)) {
+        hFilter = NULL;
+    }
 
     for (;;) {
         ret = GetMessageA(&msg, hFilter, 0, 0);
@@ -305,14 +312,18 @@ BOOL32 CDECL os2_WinGetMsg(ULONG hab, POS2_QMSG pqmsg, ULONG hwndFilter,
         TranslateMessage(&msg);
         pmwin_translate_win32_to_os2(&msg, pqmsg);
 
-        /* Store Win32 MSG if the program call WinDispatchMsg right after */
+        if (pqmsg->msg == 0x0000U && msg.message != WM_NULL) {
+            DispatchMessageA(&msg);
+            continue;
+        }
+
         if (msgFilterFirst == 0 && msgFilterLast == 0) {
             return TRUE;
         }
         if (pqmsg->msg >= msgFilterFirst && pqmsg->msg <= msgFilterLast) {
             return TRUE;
         }
-        /* If do not pass OS/2 filter , dispatch normally and read next */
+
         DispatchMessageA(&msg);
     }
 }
@@ -419,6 +430,10 @@ uint16_t CDECL os2_Win16GetMsg(CPU286_Context *ctx) {
     uint16_t msgFirst = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
     uint16_t msgLast  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
 
+    printf("[PMWIN] Win16GetMsg ENTER hab=0x%X flt=0x%X first=0x%X last=0x%X\n",
+           hab, hwndFlt, msgFirst, msgLast);
+    fflush(stdout);
+
     POS2_QMSG16 pq16 = (qmsg_sel || qmsg_off) ? (POS2_QMSG16)mode16to32(qmsg_sel, qmsg_off) : NULL;
     OS2_QMSG q32;
     BOOL32 rc;
@@ -426,12 +441,20 @@ uint16_t CDECL os2_Win16GetMsg(CPU286_Context *ctx) {
     if (!pq16) return 0;
 
     rc = os2_WinGetMsg(hab, &q32, hwndFlt, (ULONG)msgFirst, (ULONG)msgLast);
+
+    /* Re-bind após GetMessageA pois callbacks internos podem ter alterado TLS */
+    pmwin_bind_cpu286(ctx);
+
     pq16->hwnd = q32.hwnd;
     pq16->msg  = (uint16_t)q32.msg;
     pq16->mp1  = q32.mp1;
     pq16->mp2  = q32.mp2;
     pq16->time = q32.time;
     pq16->ptl  = q32.ptl;
+
+    printf("[PMWIN] Win16GetMsg EXIT rc=%d hwnd=0x%X msg=0x%04X mp1=0x%X mp2=0x%X\n",
+           rc, q32.hwnd, q32.msg, q32.mp1, q32.mp2);
+    fflush(stdout);
 
     return rc ? 1 : 0;
 }
