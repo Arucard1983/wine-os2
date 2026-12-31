@@ -37,5 +37,13 @@ Welcome to the **Wine-OS/2** documentation. This manual covers building and conf
    * Identifying and implementing missing ordinals via `[LX Auto-Stub]` and `[NE Auto-Stub]` logs.
 
 8. **[Hardware I/O Port Emulation (Ring 2 IOPL)](hardware-io-emulation.md)**
-	• Emulated PC/AT I/O ports (0x60/0x64 8042 keyboard, COM1/COM2 UARTs, LPT1 parallel port, and 0xFF diagnostic port).
-	• Enabling Ring 2 IOPL segments that were blocked under Microsoft's Windows NT OS/2 Subsystem.
+	* Emulated PC/AT I/O ports (0x60/0x64 8042 keyboard, COM1/COM2 UARTs, LPT1 parallel port, and 0xFF diagnostic port).
+	* Enabling Ring 2 IOPL segments that were blocked under Microsoft's Windows NT OS/2 Subsystem.
+
+9. **[Multimedia (MMPM/2) & DIVE Hardware Acceleration](multimedia-and-dive.md)**
+   * Hardware-accelerated blitting and bilinear upscaling via Direct3D 9 (`dive.dll`), supporting `LUT8`, `R565`, `R555`, `BGR3`, and `BGR4`.
+   * Low-latency DART digital audio streaming (`mdm.dll`) over WinMM `waveOut` with WoW64-safe guest callbacks (`os2_386_call_guest`) and `mmio.dll` file I/O.
+     
+10. **[Networking & TCP/IP Subsystems (SO32DLL / TCP32DLL)](networking.md)**
+    * BSD sockets (`so32dll.dll`) and DNS/byte-order utilities (`tcp32dll.dll`) bridged to Winsock2 (`ws2_32.dll`), including `FIONBIO` ioctl and `SOCEWOULDBLOCK` error translation.
+
