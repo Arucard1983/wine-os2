@@ -134,14 +134,27 @@ APIRET CDECL os2_DosQueryCurrentDir(ULONG disknum, PBYTE pBuf, PULONG pcbBuf) {
  * #225 DosCreateDir / #226 DosDeleteDir (or #270/#271 depending on Warp toolkit)
  */
 APIRET CDECL os2_DosCreateDir(const char* pszDirName, PVOID peaop2) {
-    if (!pszDirName) return 87;
-    if (!CreateDirectoryA(pszDirName, NULL)) {
+    (void)peaop2;
+    if (!pszDirName || pszDirName[0] == '\0') return 87; /* ERROR_INVALID_PARAMETER */
+
+    char norm_path[MAX_PATH] = {0};
+    lstrcpynA(norm_path, pszDirName, sizeof(norm_path));
+    size_t len = strlen(norm_path);
+    for (size_t i = 0; i < len; i++) {
+        if (norm_path[i] == '/') norm_path[i] = '\\';
+    }
+    while (len > 3 && norm_path[len - 1] == '\\') {
+        norm_path[--len] = '\0';
+    }
+
+    if (!CreateDirectoryA(norm_path, NULL)) {
         DWORD err = GetLastError();
         if (err == ERROR_ALREADY_EXISTS) return 5; /* ERROR_ACCESS_DENIED */
         return 3; /* ERROR_PATH_NOT_FOUND */
     }
     return NO_ERROR;
 }
+
 
 APIRET CDECL os2_DosDeleteDir(const char* pszDir) {
     if (!pszDir) return 87;
