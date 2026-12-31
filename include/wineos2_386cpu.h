@@ -1032,6 +1032,20 @@ static LONG CALLBACK os2_386_vectored_handler(PEXCEPTION_POINTERS ExceptionInfo)
         }
     }
 
+    /* CASE 5: x87 Floating-Point Exceptions (Underflow / Precision / Denormal) */
+    if (rec->ExceptionCode == 0xC0000093U || /* STATUS_FLOAT_UNDERFLOW */
+        rec->ExceptionCode == 0xC000008FU || /* STATUS_FLOAT_INEXACT_RESULT */
+        rec->ExceptionCode == 0xC000008DU)   /* STATUS_FLOAT_DENORMAL_OPERAND */
+    {
+        /* Mask Underflow (0x0010), Precision (0x0020) and Denormal (0x0002) */
+        ctx->FloatSave.ControlWord |= 0x0032U;
+        /* Clear x87 exception summary and sticky flags (FNCLEX equivalent) */
+        ctx->FloatSave.StatusWord  &= ~0x80FFU;
+        ctx->SegFs = 0;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+
+
     if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION ||
         rec->ExceptionCode == EXCEPTION_ILLEGAL_INSTRUCTION ||
         rec->ExceptionCode == EXCEPTION_PRIV_INSTRUCTION ||
@@ -1071,7 +1085,6 @@ static LONG CALLBACK os2_386_vectored_handler(PEXCEPTION_POINTERS ExceptionInfo)
 }
 #endif /* !WINEOS2_DLL_MODULE */
 
-/* Enters native x86 execution cleanly via NtContinue (zero inline assembly) */
 static inline void cpu386_enter_native(CPU386_STATE *cpu) {
     CONTEXT ctx;
     memset(&ctx, 0, sizeof(ctx));
@@ -1079,9 +1092,12 @@ static inline void cpu386_enter_native(CPU386_STATE *cpu) {
     RtlCaptureContext(&ctx);
     cpu->host_fs = (uint16_t)ctx.SegFs;
     cpu386_sync_to_win_context(cpu, &ctx);
+    ctx.FloatSave.ControlWord = 0x037F;
+    ctx.FloatSave.StatusWord  = 0x0000;
     ctx.SegFs = 0;
     NtContinue(&ctx, FALSE);
 }
+
 
 
         /* ============================================================================

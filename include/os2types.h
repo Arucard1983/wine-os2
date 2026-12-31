@@ -16,6 +16,7 @@ typedef uint16_t       USHORT;  /* 16 bits */
 typedef int16_t        SHORT;   /* 16 bits (for APIs PM/VIO) */
 typedef ULONG          BOOL32;
 typedef BOOL32         *PBOOL32;
+typedef ULONG          HSWITCH;
 
 /* 2. RETURN CODES AND HANDLES */
 typedef ULONG          APIRET;   /* Native 32-bit (LX) return code */
@@ -30,6 +31,7 @@ typedef ULONG          TID;      /* 32-bit Thread ID */
 typedef TID            *PTID;    /* 32-bit Thread ID Pointer */
 typedef USHORT         TID16;    /* 16-bit Thread ID */
 typedef TID16          *PTID16;  /* 16-bit Thread ID Pointer */
+
 
 /* Thread & Process Control Constants */
 #define EXIT_THREAD            0L
