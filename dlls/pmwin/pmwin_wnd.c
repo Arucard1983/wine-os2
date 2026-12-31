@@ -70,6 +70,7 @@ static OS2_PM_CLASS g_pm_classes[MAX_OS2_PM_CLASSES];
 static int g_pm_class_count = 0;
 extern void pmwin_bind_cpu286(CPU286_Context *ctx);
 extern uint32_t pmwin_call_wndproc16(uint16_t sel, uint16_t off, ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
+extern HWND pmwin_find_dlg_item_recursive(HWND hwndParent, int id, int depth);
 
 static HWND g_active_pm_client_hwnd = NULL;
 
@@ -233,11 +234,16 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
 
     ensure_pm_frame_class();
 
+    DWORD win_frame_style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+    if (flStyle & 0x80000000U) { /* WS_VISIBLE at OS/2 PM */
+        win_frame_style |= WS_VISIBLE;
+    }
+
     hwnd = CreateWindowExA(
         0,
         "WineOS2PMFrame",
         (pszTitle && pszTitle[0]) ? pszTitle : "Wine OS/2 Presentation Manager",
-        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE,
+        win_frame_style,
         CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
         parent,
         NULL,
@@ -402,7 +408,7 @@ ULONG CDECL os2_WinWindowFromID(ULONG hwndParent, ULONG id) {
         if (!hMenu) hMenu = GetMenu((HWND)(uintptr_t)hwndParent);
         return hMenu ? (ULONG)(uintptr_t)hMenu : 0;
     }
-    child = GetDlgItem((HWND)(uintptr_t)hwndParent, (int)id);
+    child = pmwin_find_dlg_item_recursive((HWND)(uintptr_t)hwndParent, (int)id, 0);
     return (ULONG)(uintptr_t)child;
 }
 

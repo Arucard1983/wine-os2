@@ -77,6 +77,27 @@ typedef struct {
 
 #pragma pack(pop)
 
+/* Search a control by ID from parent window */
+HWND pmwin_find_dlg_item_recursive(HWND hwndParent, int id, int depth) {
+    if (!hwndParent || !IsWindow(hwndParent) || hwndParent == GetDesktopWindow() || depth > 4) {
+        return NULL;
+    }
+    HWND direct = GetDlgItem(hwndParent, id);
+    if (direct) return direct;
+
+    HWND child = GetWindow(hwndParent, GW_CHILD);
+    while (child) {
+        if (GetParent(child) == hwndParent) {
+            HWND found = pmwin_find_dlg_item_recursive(child, id, depth + 1);
+            if (found) return found;
+        }
+        child = GetWindow(child, GW_HWNDNEXT);
+    }
+    return NULL;
+}
+
+
+
 static ULONG handle_os2_wndparams(HWND hwnd, ULONG msg, ULONG mp1) {
     OS2_WNDPARAMS *pwp = (OS2_WNDPARAMS *)(uintptr_t)mp1;
     if (!pwp) return 0;
@@ -623,12 +644,149 @@ static UINT translate_os2_msg_to_win32(ULONG msg) {
             return (UINT)msg;
 }
 
+/* Helper recursivo para criar controlos do diálogo respeitando a hierarquia cChildren */
+static uint16_t create_os2_dialog_items_recursive(
+    HWND hwndParent, int parent_client_h,
+    const uint8_t *base, uint32_t rsrc_size,
+    const OS2_DLGTITEM *items, uint16_t total_items,
+    uint16_t start_idx, uint16_t count_to_create,
+    double scale_x, double scale_y)
+{
+    uint16_t idx = start_idx;
+
+    for (uint16_t n = 0; n < count_to_create && idx <= total_items; n++) {
+        size_t item_off = (size_t)((const uint8_t *)&items[idx] - base);
+        if (item_off + sizeof(OS2_DLGTITEM) > rsrc_size) break;
+
+        const OS2_DLGTITEM *it = &items[idx];
+        uint16_t cur_idx = idx;
+        idx++; /* Avança para o próximo item (ou primeiro filho deste item) */
+
+        const char *cls = map_os2_ctrl_class(base, rsrc_size, it);
+
+        char txt_buf[256] = {0};
+        if (it->cchText > 0 && it->offText < rsrc_size) {
+            size_t max_copy = it->cchText;
+            if (it->offText + max_copy > rsrc_size) max_copy = rsrc_size - it->offText;
+            if (max_copy >= sizeof(txt_buf)) max_copy = sizeof(txt_buf) - 1;
+            memcpy(txt_buf, base + it->offText, max_copy);
+            txt_buf[max_copy] = '\0';
+            /* Converte texto OEM/CP850 do recurso OS/2 para ANSI Win32 (ex: ÷, ·) */
+            OemToCharA(txt_buf, txt_buf);
+        }
+
+        int wx  = (int)(it->x  * scale_x + 0.5);
+        int wcx = (it->cx > 0) ? (int)(it->cx * scale_x + 0.5) : 24;
+        int wcy = (it->cy > 0) ? (int)(it->cy * scale_y + 0.5) : 20;
+        int wy  = parent_client_h - ((int)(it->y * scale_y + 0.5) + wcy);
+
+        /* Respeita WS_VISIBLE (0x80000000) e WS_DISABLED (0x40000000) do OS/2 */
+        DWORD win_style = WS_CHILD | WS_CLIPSIBLINGS;
+        if (it->flStyle & 0x80000000U) win_style |= WS_VISIBLE;
+        if (it->flStyle & 0x40000000U) win_style |= WS_DISABLED;
+        if (it->cChildren > 0)         win_style |= WS_CLIPCHILDREN;
+
+        DWORD ex_style  = 0;
+        BOOL is_groupbox = FALSE;
+
+        /* Style mapping by class */
+        if (strcmp(cls, "STATIC") == 0) {
+            uint32_t s_type = it->flStyle & 0x000F;
+            if (s_type == 0x0002) { /* SS_GROUPBOX no OS/2 PM */
+                cls = "BUTTON";
+                win_style |= BS_GROUPBOX;
+                is_groupbox = TRUE;
+            } else if (s_type == 0x0003 || s_type == 0x0004) { /* SS_ICON / SS_BITMAP */
+                win_style |= SS_ICON | SS_CENTERIMAGE;
+            } else if (it->flStyle & 0x0200) { /* DT_RIGHT no OS/2 */
+                win_style |= SS_RIGHT;
+            }
+        } else if (strcmp(cls, "EDIT") == 0) {
+            /* Se este EDIT tiver filhos (ex: visor da Pocket Calculator), funciona como moldura */
+            if (it->cChildren > 0) {
+                cls = "STATIC";
+                win_style |= SS_SUNKEN | WS_BORDER;
+            } else {
+                win_style |= ES_LEFT | ES_AUTOHSCROLL;
+                if (it->flStyle & 0x0008) win_style |= WS_BORDER; /* ES_MARGIN */
+                if (it->flStyle & 0x0010) win_style |= ES_READONLY;
+                if (it->flStyle & 0x0200) win_style |= ES_RIGHT;
+                if (wcy < 18 && it->cChildren == 0 && parent_client_h > 60) wcy = 22;
+            }
+        } else if (strcmp(cls, "BUTTON") == 0) {
+            uint32_t b_type = it->flStyle & 0x000F;
+            if (b_type == 0x0001 || b_type == 0x0002) {
+                win_style |= BS_AUTOCHECKBOX | WS_TABSTOP;
+            } else if (b_type == 0x0003 || b_type == 0x0004) {
+                if (it->flStyle & 0x4000)
+                    win_style |= WS_GROUP;
+                else
+                    win_style |= BS_AUTORADIOBUTTON | WS_TABSTOP;
+            } else {
+                win_style |= BS_PUSHBUTTON | WS_TABSTOP;
+            }
+        } else if (strcmp(cls, "COMBOBOX") == 0) {
+            uint32_t cb_type = it->flStyle & 0x000F;
+            if (cb_type == 0x0001)      win_style |= CBS_SIMPLE | WS_VSCROLL | WS_TABSTOP;
+            else if (cb_type == 0x0002) win_style |= CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP;
+            else                        win_style |= CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP;
+            if (wcy < 80) wcy = 100;
+        } else if (strcmp(cls, "LISTBOX") == 0) {
+            win_style |= WS_BORDER | WS_VSCROLL | LBS_NOTIFY | WS_TABSTOP;
+        } else if (strcmp(cls, "SCROLLBAR") == 0) {
+            win_style |= (wcx > wcy) ? SBS_HORZ : SBS_VERT;
+        }
+
+        HWND hCtrl = CreateWindowExA(
+            ex_style, cls, txt_buf, win_style,
+            wx, wy, wcx, wcy,
+            hwndParent, (HMENU)(uintptr_t)it->id,
+            GetModuleHandleA(NULL), NULL
+        );
+
+        if (hCtrl) {
+            if (is_groupbox) {
+                SetWindowPos(hCtrl, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            } else {
+                SetWindowPos(hCtrl, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            if (strcmp(cls, "BUTTON") == 0 && !is_groupbox && (it->flStyle & 0x0100U)) { /* BS_HELP */
+                SetPropA(hCtrl, "WineOS2HelpBtn", (HANDLE)(uintptr_t)1);
+            }
+
+            /* Se este item tiver controlos filhos aninhados (cChildren > 0), cria-os dentro dele */
+            if (it->cChildren > 0) {
+                RECT rcChildClient = {0};
+                GetClientRect(hCtrl, &rcChildClient);
+                int child_h = (rcChildClient.bottom > 0) ? rcChildClient.bottom : wcy;
+
+                idx = create_os2_dialog_items_recursive(
+                    hCtrl, child_h,
+                    base, rsrc_size,
+                    items, total_items,
+                    idx, it->cChildren,
+                    scale_x, scale_y
+                );
+            }
+        } else if (it->cChildren > 0) {
+            idx += it->cChildren;
+        }
+        (void)cur_idx;
+    }
+
+    return idx;
+}
+
 static void create_os2_dialog_controls(HWND hwndDlg, const uint8_t *base, uint32_t rsrc_size) {
     const OS2_DLGTEMPLATE *tmpl = (const OS2_DLGTEMPLATE *)base;
     if (tmpl->offadlgti + sizeof(OS2_DLGTITEM) > rsrc_size) return;
 
     const OS2_DLGTITEM *items = (const OS2_DLGTITEM *)(base + tmpl->offadlgti);
-    uint16_t count = items[0].cChildren;
+    uint16_t max_possible = (uint16_t)((rsrc_size - tmpl->offadlgti) / sizeof(OS2_DLGTITEM));
+    if (max_possible == 0) return;
+
+    uint16_t total_items = max_possible - 1;
+    uint16_t root_children = items[0].cChildren;
 
     double scale_x = 2.0;
     double scale_y = 2.0;
@@ -646,98 +804,16 @@ static void create_os2_dialog_controls(HWND hwndDlg, const uint8_t *base, uint32
                  rcWin.bottom - rcWin.top,
                  SWP_NOMOVE | SWP_NOZORDER);
 
-    /* 3. Create each child control on correct Z-order and position */
-    for (uint16_t i = 1; i <= count; i++) {
-
-        size_t item_off = tmpl->offadlgti + (size_t)i * sizeof(OS2_DLGTITEM);
-        if (item_off + sizeof(OS2_DLGTITEM) > rsrc_size) break;
-
-        const OS2_DLGTITEM *it = &items[i];
-        const char *cls = map_os2_ctrl_class(base, rsrc_size, it);
-
-        char txt_buf[256] = {0};
-        if (it->cchText > 0 && it->offText < rsrc_size) {
-            size_t max_copy = it->cchText;
-            if (it->offText + max_copy > rsrc_size) max_copy = rsrc_size - it->offText;
-            if (max_copy >= sizeof(txt_buf)) max_copy = sizeof(txt_buf) - 1;
-            memcpy(txt_buf, base + it->offText, max_copy);
-            txt_buf[max_copy] = '\0';
-        }
-
-        int wx  = (int)(it->x  * scale_x + 0.5);
-        int wcx = (it->cx > 0) ? (int)(it->cx * scale_x + 0.5) : 24;
-        int wcy = (it->cy > 0) ? (int)(it->cy * scale_y + 0.5) : 20;
-        int wy  = client_h - ((int)(it->y * scale_y + 0.5) + wcy);
-
-        DWORD win_style = WS_CHILD | WS_CLIPSIBLINGS | WS_VISIBLE;
-        DWORD ex_style  = 0;
-        BOOL is_groupbox = FALSE;
-
-        printf("[PMWIN DLG ITEM %u] id=%u cls='%s' (cchCls=0x%X offCls=0x%X) style=0x%08X rect=(%d,%d,%d,%d) txt='%s'\n",
-               i, it->id, cls, it->cchClassName, it->offClassName, it->flStyle,
-               it->x, it->y, it->cx, it->cy, txt_buf);
-        fflush(stdout);
-
-        /* Style mapping by class */
-        if (strcmp(cls, "STATIC") == 0) {
-            uint32_t s_type = it->flStyle & 0x000F;
-            if (s_type == 0x0002) { /* SS_GROUPBOX at OS/2 PM */
-                cls = "BUTTON";
-                win_style |= BS_GROUPBOX;
-                is_groupbox = TRUE;
-            } else if (s_type == 0x0003 || s_type == 0x0004) { /* SS_ICON / SS_BITMAP */
-                win_style |= SS_ICON | SS_CENTERIMAGE;
-            } else if (it->flStyle & 0x0200) { /* DT_RIGHT at OS/2 */
-                win_style |= SS_RIGHT;
-            }
-        } else if (strcmp(cls, "EDIT") == 0) {
-            win_style |= WS_BORDER | WS_TABSTOP | ES_LEFT | ES_AUTOHSCROLL;
-            if (it->flStyle & 0x0010) win_style |= ES_READONLY;
-            if (it->flStyle & 0x0200) win_style |= ES_RIGHT;
-            if (wcy < 22) wcy = 22;
-        } else if (strcmp(cls, "BUTTON") == 0) {
-            uint32_t b_type = it->flStyle & 0x000F;
-            if (b_type == 0x0001 || b_type == 0x0002) {
-                win_style |= BS_AUTOCHECKBOX | WS_TABSTOP;
-            } else if (b_type == 0x0003 || b_type == 0x0004) {
-                if (it->flStyle & 0x4000)
-                    win_style |= WS_GROUP;
-                else
-                    win_style |= BS_AUTORADIOBUTTON | WS_TABSTOP;
-            } else {
-                win_style |= BS_PUSHBUTTON | WS_TABSTOP;
-            }
-        } else if (strcmp(cls, "COMBOBOX") == 0) {
-            uint32_t cb_type = it->flStyle & 0x000F;
-         if (cb_type == 0x0001)      win_style |= CBS_SIMPLE | WS_VSCROLL | WS_TABSTOP;
-         else if (cb_type == 0x0002) win_style |= CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP;
-         else                        win_style |= CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP;
-         if (wcy < 80) wcy = 80;
-        } else if (strcmp(cls, "LISTBOX") == 0) {
-            win_style |= WS_BORDER | WS_VSCROLL | LBS_NOTIFY | WS_TABSTOP;
-        } else if (strcmp(cls, "SCROLLBAR") == 0) {
-            win_style |= (wcx > wcy) ? SBS_HORZ : SBS_VERT;
-        }
-
-        HWND hCtrl = CreateWindowExA(
-            ex_style, cls, txt_buf, win_style,
-            wx, wy, wcx, wcy,
-            hwndDlg, (HMENU)(uintptr_t)it->id,
-            GetModuleHandleA(NULL), NULL
-        );
-
-        if (hCtrl) {
-         if (is_groupbox) {
-             SetWindowPos(hCtrl, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-         } else {
-             SetWindowPos(hCtrl, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-         }
-         if (strcmp(cls, "BUTTON") == 0 && !is_groupbox && (it->flStyle & 0x0100U)) { /* BS_HELP */
-             SetPropA(hCtrl, "WineOS2HelpBtn", (HANDLE)(uintptr_t)1);
-         }
-        }
-    }
+    /* 3. Cria recursivamente a árvore de controlos a partir do índice 1 */
+    create_os2_dialog_items_recursive(
+        hwndDlg, client_h,
+        base, rsrc_size,
+        items, total_items,
+        1, root_children,
+        scale_x, scale_y
+    );
 }
+
 
 extern ULONG CDECL os2_WinDefWindowProc(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 
@@ -895,7 +971,7 @@ ULONG CDECL os2_WinSendDlgItemMsg(ULONG hwndDlg, ULONG idItem, ULONG msg,
                                   ULONG mp1, ULONG mp2) {
     HWND item;
     if (!hwndDlg) return 0;
-    item = GetDlgItem((HWND)(uintptr_t)hwndDlg, (int)idItem);
+    item = pmwin_find_dlg_item_recursive((HWND)(uintptr_t)hwndDlg, (int)idItem, 0);
     if (!item) return 0;
 
         printf("[PMWIN SendDlgItemMsg] dlg=%p id=%lu msg=0x%04lX mp1=0x%08lX mp2=0x%08lX\n",
@@ -1154,7 +1230,7 @@ LONG CDECL os2_WinQueryDlgItemText(ULONG hwndDlg, ULONG idItem, LONG cchBufferMa
     if (!pszBuffer || cchBufferMax <= 0) return 0;
     pszBuffer[0] = '\0';
     if (!hwndDlg) return 0;
-    HWND item = GetDlgItem((HWND)(uintptr_t)hwndDlg, (int)idItem);
+    HWND item = pmwin_find_dlg_item_recursive((HWND)(uintptr_t)hwndDlg, (int)idItem, 0);
     if (!item) return 0;
     return (LONG)GetWindowTextA(item, (LPSTR)pszBuffer, (int)cchBufferMax);
 }
@@ -1162,7 +1238,7 @@ LONG CDECL os2_WinQueryDlgItemText(ULONG hwndDlg, ULONG idItem, LONG cchBufferMa
 /* Win32SetDlgItemText (#859) */
 BOOL32 CDECL os2_WinSetDlgItemText(ULONG hwndDlg, ULONG idItem, const char *pszText) {
     if (!hwndDlg) return FALSE;
-    HWND item = GetDlgItem((HWND)(uintptr_t)hwndDlg, (int)idItem);
+    HWND item = pmwin_find_dlg_item_recursive((HWND)(uintptr_t)hwndDlg, (int)idItem, 0);
     if (!item) return FALSE;
     return SetWindowTextA(item, pszText ? pszText : "") ? TRUE : FALSE;
 }
