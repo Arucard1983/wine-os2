@@ -27,12 +27,26 @@
 # =========================================================================
 # 16-BIT NATIVE OS/2 THUNKS (NX Subsystem - Offset 10000)
 # =========================================================================
-10119 cdecl Gpi16DeleteBitmap(ptr) os2_Gpi16DeleteBitmap
-10121 cdecl Gpi16LoadBitmap(ptr) os2_Gpi16LoadBitmap
-10145 cdecl Gpi16SetColor(ptr) os2_Gpi16SetColor
-10153 cdecl Gpi16Move(ptr) os2_Gpi16Move
-10154 cdecl Gpi16Line(ptr) os2_Gpi16Line
-10161 cdecl Gpi16CharStringAt(ptr) os2_Gpi16CharStringAt
+10046 cdecl Gpi16CloseSegment(ptr) os2_Gpi16CloseSegment
+10047 cdecl Gpi16DeleteSegments(ptr) os2_Gpi16DeleteSegments
+10108 cdecl Gpi16SetColor(ptr) os2_Gpi16SetColor
+10116 cdecl Gpi16SetLineType(ptr) os2_Gpi16SetLineType
+10118 cdecl Gpi16SetLineWidth(ptr) os2_Gpi16SetLineWidth
+10120 cdecl Gpi16SetLineWidthGeom(ptr) os2_Gpi16SetLineWidthGeom
+10122 cdecl Gpi16SetLineEnd(ptr) os2_Gpi16SetLineEnd
+10124 cdecl Gpi16SetLineJoin(ptr) os2_Gpi16SetLineJoin
+10128 cdecl Gpi16Move(ptr) os2_Gpi16Move
+10129 cdecl Gpi16Line(ptr) os2_Gpi16Line
+10131 cdecl Gpi16Box(ptr) os2_Gpi16Box
+10136 cdecl Gpi16PointArc(ptr) os2_Gpi16PointArc
+10177 cdecl Gpi16GetCharDirection(ptr) os2_Gpi16GetCharDirection
+10181 cdecl Gpi16CharStringAt(ptr) os2_Gpi16CharStringAt
+10197 cdecl Gpi16DeleteBitmap(ptr) os2_Gpi16DeleteBitmap
+10208 cdecl Gpi16CreateRegion(ptr) os2_Gpi16CreateRegion
+10210 cdecl Gpi16DestroyRegion(ptr) os2_Gpi16DestroyRegion
+10217 cdecl Gpi16QueryRegionRects(ptr) os2_Gpi16QueryRegionRects
+10224 cdecl Gpi16PaintRegion(ptr) os2_Gpi16PaintRegion
+10399 cdecl Gpi16LoadBitmap(ptr) os2_Gpi16LoadBitmap
 
 # =========================================================================
 # 32-BIT NATIVE OS/2 THUNKS (LX Subsystem - Offset 20000)

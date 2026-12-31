@@ -448,3 +448,127 @@ uint32_t CDECL os2_Gpi32SetLineWidthGeom(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return (uint32_t)os2_GpiSetLineWidthGeom(args[0], (LONG)args[1]);
 }
+
+/* =========================================================================
+ * 16-BIT NE THUNKS (CPU286_CONTEXT)
+ * ========================================================================= */
+
+/* Gpi16CloseSegment (Ord 46) -> 4 bytes */
+uint16_t CDECL os2_Gpi16CloseSegment(CPU286_Context *ctx) {
+    uint32_t hps = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_GpiCloseSegment(hps) ? 1 : 0;
+}
+
+/* Gpi16DeleteSegments (Ord 47) -> 12 bytes */
+uint16_t CDECL os2_Gpi16DeleteSegments(CPU286_Context *ctx) {
+    uint32_t hps           = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    int32_t  lFirstSegment = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+    int32_t  lLastSegment  = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_GpiDeleteSegments(hps, (LONG)lFirstSegment, (LONG)lLastSegment) ? 1 : 0;
+}
+
+/* Gpi16SetLineType (Ord 116) -> 8 bytes */
+uint16_t CDECL os2_Gpi16SetLineType(CPU286_Context *ctx) {
+    uint32_t hps       = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    int32_t  lLineType = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_GpiSetLineType(hps, (LONG)lLineType) ? 1 : 0;
+}
+
+/* Gpi16SetLineWidth (Ord 118) -> 8 bytes */
+uint16_t CDECL os2_Gpi16SetLineWidth(CPU286_Context *ctx) {
+    uint32_t hps         = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    int32_t  fxLineWidth = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_GpiSetLineWidth(hps, (LONG)fxLineWidth) ? 1 : 0;
+}
+
+/* Gpi16SetLineWidthGeom (Ord 120) -> 8 bytes */
+uint16_t CDECL os2_Gpi16SetLineWidthGeom(CPU286_Context *ctx) {
+    uint32_t hps        = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    int32_t  lLineWidth = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_GpiSetLineWidthGeom(hps, (LONG)lLineWidth) ? 1 : 0;
+}
+
+/* Gpi16SetLineEnd (Ord 122) -> 8 bytes */
+uint16_t CDECL os2_Gpi16SetLineEnd(CPU286_Context *ctx) {
+    uint32_t hps      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    int32_t  lLineEnd = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_GpiSetLineEnd(hps, (LONG)lLineEnd) ? 1 : 0;
+}
+
+/* Gpi16SetLineJoin (Ord 124) -> 8 bytes */
+uint16_t CDECL os2_Gpi16SetLineJoin(CPU286_Context *ctx) {
+    uint32_t hps       = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    int32_t  lLineJoin = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_GpiSetLineJoin(hps, (LONG)lLineJoin) ? 1 : 0;
+}
+
+/* Gpi16Box (Ord 131) -> 20 bytes */
+uint32_t CDECL os2_Gpi16Box(CPU286_Context *ctx) {
+    uint32_t hps      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 16);
+    int32_t  lControl = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 12);
+    uint16_t pt_sel   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t pt_off   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    int32_t  lHRound  = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+    int32_t  lVRound  = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    POS2_POINTL pptl  = (pt_sel || pt_off) ? (POS2_POINTL)mode16to32(pt_sel, pt_off) : NULL;
+    return cpu286_ret32(ctx, (uint32_t)os2_GpiBox(hps, (LONG)lControl, pptl, (LONG)lHRound, (LONG)lVRound));
+}
+
+/* Gpi16PointArc (Ord 136) -> 8 bytes */
+uint32_t CDECL os2_Gpi16PointArc(CPU286_Context *ctx) {
+    uint32_t hps     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t pt_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t pt_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    POS2_POINTL pptl = (pt_sel || pt_off) ? (POS2_POINTL)mode16to32(pt_sel, pt_off) : NULL;
+    return cpu286_ret32(ctx, (uint32_t)os2_GpiPointArc(hps, pptl));
+}
+
+/* Gpi16QueryCharDirection (Ord 177) -> 4 bytes */
+uint32_t CDECL os2_Gpi16GetCharDirection(CPU286_Context *ctx) {
+    uint32_t hps = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return cpu286_ret32(ctx, (uint32_t)os2_GpiGetCharDirection(hps));
+}
+
+/* Gpi16CreateRegion (Ord 208) -> 10 bytes:
+ * HRGN APIENTRY GpiCreateRegion(HPS hps, SHORT cRectangles, PRECTL arclRectangles) */
+uint32_t CDECL os2_Gpi16CreateRegion(CPU286_Context *ctx) {
+    uint32_t hps         = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    int16_t  cRectangles = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t rc_sel      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t rc_off      = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    POS2_RECTL arcl      = (rc_sel || rc_off) ? (POS2_RECTL)mode16to32(rc_sel, rc_off) : NULL;
+    return cpu286_ret32(ctx, (uint32_t)os2_GpiCreateRegion(hps, (LONG)cRectangles, arcl));
+}
+
+/* Gpi16DestroyRegion (Ord 210) -> 8 bytes */
+uint16_t CDECL os2_Gpi16DestroyRegion(CPU286_Context *ctx) {
+    uint32_t hps  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint32_t hrgn = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_GpiDestroyRegion(hps, hrgn) ? 1 : 0;
+}
+
+/* Gpi16PaintRegion (Ord 224) -> 8 bytes */
+uint32_t CDECL os2_Gpi16PaintRegion(CPU286_Context *ctx) {
+    uint32_t hps  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint32_t hrgn = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return cpu286_ret32(ctx, (uint32_t)os2_GpiPaintRegion(hps, hrgn));
+}
+
+/* Gpi16QueryRegionRects (Ord 217) -> 20 bytes */
+uint16_t CDECL os2_Gpi16QueryRegionRects(CPU286_Context *ctx) {
+    uint32_t hps      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 16);
+    uint32_t hrgn     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 12);
+    uint16_t bnd_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    uint16_t bnd_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+    uint16_t ctl_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint16_t ctl_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint16_t rct_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t rct_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    POS2_RECTL prclBound     = (bnd_sel || bnd_off) ? (POS2_RECTL)mode16to32(bnd_sel, bnd_off)   : NULL;
+    POS2_RGNRECT prgnControl = (ctl_sel || ctl_off) ? (POS2_RGNRECT)mode16to32(ctl_sel, ctl_off) : NULL;
+    POS2_RECTL prclRect      = (rct_sel || rct_off) ? (POS2_RECTL)mode16to32(rct_sel, rct_off)   : NULL;
+    return os2_GpiQueryRegionRects(hps, hrgn, prclBound, prgnControl, prclRect) ? 1 : 0;
+}

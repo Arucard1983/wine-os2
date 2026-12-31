@@ -40,6 +40,21 @@ extern uint16_t CDECL os2_Gpi16Line(CPU286_Context *ctx);
 extern uint16_t CDECL os2_Gpi16Move(CPU286_Context *ctx);
 extern uint16_t CDECL os2_Gpi16SetColor(CPU286_Context *ctx);
 
+extern uint16_t CDECL os2_Gpi16CloseSegment(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Gpi16DeleteSegments(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Gpi16SetLineType(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Gpi16SetLineWidth(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Gpi16SetLineWidthGeom(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Gpi16SetLineEnd(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Gpi16SetLineJoin(CPU286_Context *ctx);
+extern uint32_t CDECL os2_Gpi16Box(CPU286_Context *ctx);
+extern uint32_t CDECL os2_Gpi16PointArc(CPU286_Context *ctx);
+extern uint32_t CDECL os2_Gpi16GetCharDirection(CPU286_Context *ctx);
+extern uint32_t CDECL os2_Gpi16CreateRegion(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Gpi16DestroyRegion(CPU286_Context *ctx);
+extern uint32_t CDECL os2_Gpi16PaintRegion(CPU286_Context *ctx);
+extern uint16_t CDECL os2_Gpi16QueryRegionRects(CPU286_Context *ctx);
+
 extern uint32_t os2_Gpi32CreateRegion(CPU386_STATE *cpu);
 extern uint32_t os2_Gpi32QueryRegionRects(CPU386_STATE *cpu);
 extern uint32_t os2_Gpi32DestroyRegion(CPU386_STATE *cpu);
@@ -76,12 +91,27 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         if (!pfnRegister32) return FALSE;
 
         /* 16-bit Callgates */
-        pfnRegister("PMGPI", 119, "GPIDELETEBITMAP", 4,  os2_Gpi16DeleteBitmap);
-        pfnRegister("PMGPI", 121, "GPILOADBITMAP",   18, os2_Gpi16LoadBitmap);
-        pfnRegister("PMGPI", 145, "GPISETCOLOR",     8,  os2_Gpi16SetColor);
-        pfnRegister("PMGPI", 153, "GPIMOVE",         8,  os2_Gpi16Move);
-        pfnRegister("PMGPI", 154, "GPILINE",         8,  os2_Gpi16Line);
-        pfnRegister("PMGPI", 161, "GPICHARSTRINGAT", 16, os2_Gpi16CharStringAt);
+        pfnRegister("PMGPI", 46, "GPICLOSESEGMENT",     4,  os2_Gpi16CloseSegment);
+        pfnRegister("PMGPI", 47, "GPIDELETESEGMENTS",   12, os2_Gpi16DeleteSegments);
+        pfnRegister("PMGPI", 108, "GPISETCOLOR",         8,  os2_Gpi16SetColor);
+        pfnRegister("PMGPI", 116, "GPISETLINETYPE",      8,  os2_Gpi16SetLineType);
+        pfnRegister("PMGPI", 118, "GPISETLINEWIDTH",     8,  os2_Gpi16SetLineWidth);
+        pfnRegister("PMGPI", 120, "GPISETLINEWIDTHGEOM", 8,  os2_Gpi16SetLineWidthGeom);
+        pfnRegister("PMGPI", 122, "GPISETLINEEND",       8,  os2_Gpi16SetLineEnd);
+        pfnRegister("PMGPI", 124, "GPISETLINEJOIN",      8,  os2_Gpi16SetLineJoin);
+        pfnRegister("PMGPI", 128, "GPIMOVE",             8,  os2_Gpi16Move);
+        pfnRegister("PMGPI", 129, "GPILINE",             8,  os2_Gpi16Line);
+        pfnRegister("PMGPI", 131, "GPIBOX",              20, os2_Gpi16Box);
+        pfnRegister("PMGPI", 136, "GPIPOINTARC",         8,  os2_Gpi16PointArc);
+        pfnRegister("PMGPI", 177, "GPIGETCHARDIRECTION", 4,  os2_Gpi16GetCharDirection);
+        pfnRegister("PMGPI", 181, "GPICHARSTRINGAT",     16, os2_Gpi16CharStringAt);
+        pfnRegister("PMGPI", 197, "GPIDELETEBITMAP",      4,  os2_Gpi16DeleteBitmap);
+        pfnRegister("PMGPI", 208, "GPICREATEREGION",     10, os2_Gpi16CreateRegion);
+        pfnRegister("PMGPI", 210, "GPIDESTROYREGION",    8,  os2_Gpi16DestroyRegion);
+        pfnRegister("PMGPI", 217, "GPIQUERYREGIONRECTS", 20, os2_Gpi16QueryRegionRects);
+        pfnRegister("PMGPI", 224, "GPIPAINTREGION",      8,  os2_Gpi16PaintRegion);
+        pfnRegister("PMGPI", 399, "GPILOADBITMAP",   16, os2_Gpi16LoadBitmap); /* No 16-bit ?*/
+
 
         /* 32-bit Syscalls (Official IBM OS/2 32-bit Ordinals) */
         pfnRegister32("PMGPI", 356, "GPIBOX",              os2_Gpi32Box);
