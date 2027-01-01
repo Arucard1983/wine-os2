@@ -15,7 +15,7 @@
 727  cdecl WinDestroyPointer(long) os2_WinDestroyPointer
 728  cdecl WinDestroyWindow(long) os2_WinDestroyWindow
 729  cdecl WinDismissDlg(long long) os2_WinDismissDlg
-734  cdecl WinDrawPointer(long long long long long) os2_WinDrawPointer
+732  cdecl WinDrawPointer(long long long long long) os2_WinDrawPointer
 735  cdecl WinEnableWindow(long long) os2_WinEnableWindow
 736  cdecl WinEnableWindowUpdate(long long long) os2_WinEnableWindowUpdate
 738  cdecl WinEndPaint(long) os2_WinEndPaint
@@ -57,7 +57,7 @@
 848  cdecl WinReleasePS(long) os2_WinReleasePS
 850  cdecl WinSetAccelTable(long long long) os2_WinSetAccelTable
 851  cdecl WinSetActiveWindow(long long) os2_WinSetActiveWindow
-853  cdecl WinSetCapture(long long) os2_WinSetCapture
+852  cdecl WinSetCapture(long long) os2_WinSetCapture
 857  cdecl WinSetCp(long long) os2_WinSetCp
 858  cdecl WinSetDlgItemShort(long long long long) os2_WinSetDlgItemShort
 859  cdecl WinSetDlgItemText(long long ptr) os2_WinSetDlgItemText
@@ -197,7 +197,7 @@
 20727 cdecl Win32DestroyPointer(ptr) os2_Win32DestroyPointer
 20728 cdecl Win32DestroyWindow(ptr) os2_Win32DestroyWindow
 20729 cdecl Win32DismissDlg(ptr) os2_Win32DismissDlg
-20734 cdecl Win32DrawPointer(ptr) os2_Win32DrawPointer
+20732 cdecl Win32DrawPointer(ptr) os2_Win32DrawPointer
 20735 cdecl Win32EnableWindow(ptr) os2_Win32EnableWindow
 20736 cdecl Win32EnableWindowUpdate(ptr) os2_Win32EnableWindowUpdate
 20738 cdecl Win32EndPaint(ptr) os2_Win32EndPaint
@@ -239,7 +239,7 @@
 20848 cdecl Win32ReleasePS(ptr) os2_Win32ReleasePS
 20850 cdecl Win32SetAccelTable(ptr) os2_Win32SetAccelTable
 20851 cdecl Win32SetActiveWindow(ptr) os2_Win32SetActiveWindow
-20853 cdecl Win32SetCapture(ptr) os2_Win32SetCapture
+20852 cdecl Win32SetCapture(ptr) os2_Win32SetCapture
 20857 cdecl Win32SetCp(ptr) os2_Win32SetCp
 20858 cdecl Win32SetDlgItemShort(ptr) os2_Win32SetDlgItemShort
 20859 cdecl Win32SetDlgItemText(ptr) os2_Win32SetDlgItemText

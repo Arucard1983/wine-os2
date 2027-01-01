@@ -350,16 +350,16 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("PMWIN", 727,  "WINDESTROYPOINTER",         os2_Win32DestroyPointer);
         pfnRegister32("PMWIN", 728,  "WINDESTROYWINDOW",          os2_Win32DestroyWindow);
         pfnRegister32("PMWIN", 729,  "WINDISMISSDLG",             os2_Win32DismissDlg);
-        pfnRegister32("PMWIN", 734,  "WINDRAWPOINTER",            os2_Win32DrawPointer);
+        pfnRegister32("PMWIN", 732,  "WINDRAWPOINTER",            os2_Win32DrawPointer);
         pfnRegister32("PMWIN", 735, "WINENABLEWINDOW",       os2_Win32EnableWindow);
         pfnRegister32("PMWIN", 736, "WINENABLEWINDOWUPDATE", os2_Win32EnableWindowUpdate);
         pfnRegister32("PMWIN", 738,  "WINENDPAINT",               os2_Win32EndPaint);
         pfnRegister32("PMWIN", 743,  "WINFILLRECT",               os2_Win32FillRect);
         pfnRegister32("PMWIN", 752,  "WINGETKEYSTATE",            os2_Win32GetKeyState);
-        pfnRegister32("PMWIN", 766, "WININVALIDATEREGION", os2_Win32InvalidateRegion);
         pfnRegister32("PMWIN", 757,  "WINGETPS",                  os2_Win32GetPS);
         pfnRegister32("PMWIN", 763,  "WININITIALIZE",             os2_Win32Initialize);
         pfnRegister32("PMWIN", 765,  "WININVALIDATERECT",         os2_Win32InvalidateRect);
+        pfnRegister32("PMWIN", 766, "WININVALIDATEREGION", os2_Win32InvalidateRegion);
         pfnRegister32("PMWIN", 773,  "WINISWINDOWENABLED",        os2_Win32IsWindowEnabled);
         pfnRegister32("PMWIN", 775,  "WINISWINDOWVISIBLE",        os2_Win32IsWindowVisible);
         pfnRegister32("PMWIN", 776,  "WINLOADACCELTABLE",         os2_Win32LoadAccelTable);
@@ -393,7 +393,6 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister32("PMWIN", 850,  "WINSETACCELTABLE",          os2_Win32SetAccelTable);
         pfnRegister32("PMWIN", 851, "WINSETACTIVEWINDOW",         os2_Win32SetActiveWindow);
         pfnRegister32("PMWIN", 852,  "WINSETCAPTURE",             os2_Win32SetCapture);
-        pfnRegister32("PMWIN", 853,  "WINSETCAPTURE",             os2_Win32SetCapture);
         pfnRegister32("PMWIN", 857,  "WINSETCP",                  os2_Win32SetCp);
         pfnRegister32("PMWIN", 858,  "WINSETDLGITEMSHORT",        os2_Win32SetDlgItemShort);
         pfnRegister32("PMWIN", 859,  "WINSETDLGITEMTEXT",         os2_Win32SetDlgItemText);
