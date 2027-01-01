@@ -31,6 +31,73 @@ typedef struct _OS2_RGNRECT {
     ULONG crcReturned;
     ULONG ulDirection;
 } OS2_RGNRECT, *POS2_RGNRECT;
+
+typedef struct _OS2_FATTRS {
+    USHORT usRecordLength;
+    USHORT fsSelection;
+    LONG   lMatch;
+    CHAR   szFacename[32];
+    USHORT idRegistry;
+    USHORT usCodePage;
+    LONG   lMaxBaselineExt;
+    LONG   lAveCharWidth;
+    USHORT fsType;
+    USHORT fsFontUse;
+} OS2_FATTRS, *POS2_FATTRS;
+
+typedef struct _OS2_SIZEF {
+    LONG cx; /* FIXED 16.16 */
+    LONG cy; /* FIXED 16.16 */
+} OS2_SIZEF, *POS2_SIZEF;
+
+typedef struct _OS2_ARCPARAMS {
+    LONG lP;
+    LONG lQ;
+    LONG lR;
+    LONG lS;
+} OS2_ARCPARAMS, *POS2_ARCPARAMS;
+
+typedef struct _OS2_CHARBUNDLE {
+    LONG   lColor;
+    LONG   lBackColor;
+    USHORT usMixMode;
+    USHORT usBackMixMode;
+    USHORT usSet;
+    USHORT usPrecision;
+    OS2_SIZEF sizfxCell;
+    LONG   ptlAngle_x;
+    LONG   ptlAngle_y;
+    LONG   ptlShear_x;
+    LONG   ptlShear_y;
+    USHORT usDirection;
+    USHORT usTextAlign;
+    LONG   fxExtra;
+    LONG   fxBreakExtra;
+} OS2_CHARBUNDLE, *POS2_CHARBUNDLE;
+
+typedef struct _OS2_LINEBUNDLE {
+    LONG   lColor;
+    LONG   lBackColor;
+    USHORT usMixMode;
+    USHORT usBackMixMode;
+    LONG   fxWidth;
+    LONG   lGeomWidth;
+    USHORT usType;
+    USHORT usEnd;
+    USHORT usJoin;
+    USHORT usReserved;
+} OS2_LINEBUNDLE, *POS2_LINEBUNDLE;
+
+typedef struct _OS2_AREABUNDLE {
+    LONG   lColor;
+    LONG   lBackColor;
+    USHORT usMixMode;
+    USHORT usBackMixMode;
+    USHORT usSet;
+    USHORT usSymbol;
+    LONG   ptlRefPoint_x;
+    LONG   ptlRefPoint_y;
+} OS2_AREABUNDLE, *POS2_AREABUNDLE;
 #pragma pack(pop)
 
 /* Coordinate Y from OS/2 (down->up) to Win32 GDI (up->down) */
@@ -72,6 +139,16 @@ static COLORREF map_os2_color(LONG lColor) {
             return RGB((lColor >> 16) & 0xFF, (lColor >> 8) & 0xFF, lColor & 0xFF);
     }
 }
+
+/* Tabela simples de fontes lógicas por lcid */
+#define MAX_GPI_FONTS 64
+static struct {
+    LONG  lcid;
+    HFONT hFont;
+} g_gpi_fonts[MAX_GPI_FONTS];
+
+/* Parâmetros de arco por HDC */
+static OS2_ARCPARAMS g_arc_params = { 1, 1, 0, 0 };
 
 /* =========================================================================
  * NATIVE CORE FUNCTIONS (32-BIT CDECL)
@@ -202,6 +279,184 @@ BOOL32 CDECL os2_GpiQueryRegionRects(ULONG hps, ULONG hrgn, POS2_RECTL prclBound
 BOOL32 CDECL os2_GpiDestroyRegion(ULONG hps, ULONG hrgn) {
     (void)hps;
     return DeleteObject((HRGN)(uintptr_t)hrgn) ? 1 : 0;
+}
+
+/* GpiBeginElement (#352 / 16-bit #70) */
+BOOL32 CDECL os2_GpiBeginElement(ULONG hps, LONG lType, const char *pszDesc) {
+    (void)hps; (void)lType; (void)pszDesc;
+    return TRUE;
+}
+
+/* GpiCreateLogFont (#368 / 16-bit #154) -> retorna FONT_MATCH (2) */
+LONG CDECL os2_GpiCreateLogFont(ULONG hps, PVOID pName, LONG lcid, POS2_FATTRS pfat) {
+    (void)hps; (void)pName;
+    if (!pfat || lcid <= 0 || lcid >= MAX_GPI_FONTS) return 0; /* GPI_ERROR */
+
+    int height = (pfat->lMaxBaselineExt > 0) ? (int)pfat->lMaxBaselineExt : 14;
+    int width  = (pfat->lAveCharWidth > 0)   ? (int)pfat->lAveCharWidth   : 0;
+    int weight = (pfat->fsSelection & 0x0020U) ? FW_BOLD : FW_NORMAL; /* FATTR_SEL_BOLD */
+    BOOL italic = (pfat->fsSelection & 0x0001U) ? TRUE : FALSE;       /* FATTR_SEL_ITALIC */
+    BOOL under  = (pfat->fsSelection & 0x0002U) ? TRUE : FALSE;       /* FATTR_SEL_UNDERSCORE */
+    BOOL strike = (pfat->fsSelection & 0x0004U) ? TRUE : FALSE;       /* FATTR_SEL_STRIKEOUT */
+
+    const char *face = (pfat->szFacename[0] != '\0') ? pfat->szFacename : "System";
+    if (_stricmp(face, "Helv") == 0 || _stricmp(face, "Helvetica") == 0) face = "Arial";
+    else if (_stricmp(face, "Tms Rmn") == 0 || _stricmp(face, "Times") == 0) face = "Times New Roman";
+    else if (_stricmp(face, "System Monospaced") == 0) face = "Courier New";
+
+    HFONT hf = CreateFontA(
+        -height, width, 0, 0, weight, italic, under, strike,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face
+    );
+    if (!hf) return 0;
+
+    if (g_gpi_fonts[lcid].hFont) {
+        DeleteObject(g_gpi_fonts[lcid].hFont);
+    }
+    g_gpi_fonts[lcid].lcid  = lcid;
+    g_gpi_fonts[lcid].hFont = hf;
+    return 2; /* FONT_MATCH */
+}
+
+/* GpiSetCharSet (#513 / 16-bit #168) */
+BOOL32 CDECL os2_GpiSetCharSet(ULONG hps, LONG lcid) {
+    HDC hdc = (HDC)(uintptr_t)hps;
+    if (!hdc) return FALSE;
+    if (lcid == 0) {
+        SelectObject(hdc, GetStockObject(SYSTEM_FONT));
+        return TRUE;
+    }
+    if (lcid > 0 && lcid < MAX_GPI_FONTS && g_gpi_fonts[lcid].hFont) {
+        SelectObject(hdc, g_gpi_fonts[lcid].hFont);
+        return TRUE;
+    }
+    return TRUE;
+}
+
+/* GpiSetCharBox (#510 / 16-bit #170) */
+BOOL32 CDECL os2_GpiSetCharBox(ULONG hps, POS2_SIZEF psizfxBox) {
+    (void)hps; (void)psizfxBox;
+    return TRUE;
+}
+
+/* GpiCharString (#358 / 16-bit #180) -> escreve na posição atual (Current Position) */
+LONG CDECL os2_GpiCharString(ULONG hps, LONG lCount, const char *pchString) {
+    HDC hdc = (HDC)(uintptr_t)hps;
+    if (!hdc || !pchString || lCount <= 0) return 0;
+
+    char oem_buf[1024], ansi_buf[1024];
+    int len = (lCount < (LONG)sizeof(oem_buf) - 1) ? (int)lCount : (int)sizeof(oem_buf) - 1;
+    memcpy(oem_buf, pchString, (size_t)len);
+    oem_buf[len] = '\0';
+    OemToCharBuffA(oem_buf, ansi_buf, (DWORD)len);
+    ansi_buf[len] = '\0';
+
+    POINT pt;
+    GetCurrentPositionEx(hdc, &pt);
+
+    int old_bk = SetBkMode(hdc, TRANSPARENT);
+    UINT old_align = SetTextAlign(hdc, TA_LEFT | TA_BASELINE | TA_NOUPDATECP);
+    TextOutA(hdc, pt.x, pt.y, ansi_buf, len);
+    SetTextAlign(hdc, old_align);
+    SetBkMode(hdc, old_bk);
+
+    SIZE sz = {0};
+    if (GetTextExtentPoint32A(hdc, ansi_buf, len, &sz)) {
+        MoveToEx(hdc, pt.x + sz.cx, pt.y, NULL);
+    }
+    return 2; /* GPI_OK */
+}
+
+/* GpiSetArcParams (#502 / 16-bit #134) */
+BOOL32 CDECL os2_GpiSetArcParams(ULONG hps, POS2_ARCPARAMS parcp) {
+    (void)hps;
+    if (!parcp) return FALSE;
+    g_arc_params = *parcp;
+    return TRUE;
+}
+
+/* GpiFullArc (#393 / 16-bit #137) -> lControl: DRO_FILL (1), DRO_OUTLINE (2), DRO_OUTLINEFILL (3); fxMultiplier: FIXED 16.16 */
+LONG CDECL os2_GpiFullArc(ULONG hps, LONG lControl, LONG fxMultiplier) {
+    HDC hdc = (HDC)(uintptr_t)hps;
+    if (!hdc) return 0;
+
+    POINT pt;
+    GetCurrentPositionEx(hdc, &pt);
+
+    double mult = (double)fxMultiplier / 65536.0;
+    if (mult <= 0.0) mult = 1.0;
+
+    int rx = (int)(abs((int)g_arc_params.lP) * mult + 0.5);
+    int ry = (int)(abs((int)g_arc_params.lQ) * mult + 0.5);
+    if (rx <= 0) rx = 1;
+    if (ry <= 0) ry = 1;
+
+    HGDIOBJ old_brush = NULL;
+    HGDIOBJ old_pen   = NULL;
+
+    if (lControl == 2) { /* DRO_OUTLINE -> sem preenchimento */
+        old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    } else if (lControl == 1) { /* DRO_FILL -> sem contorno */
+        old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
+    }
+
+    Ellipse(hdc, pt.x - rx, pt.y - ry, pt.x + rx, pt.y + ry);
+
+    if (old_brush) SelectObject(hdc, old_brush);
+    if (old_pen)   SelectObject(hdc, old_pen);
+    return 2; /* GPI_OK */
+}
+
+/* GpiEndArea (#385 / 16-bit #151) */
+LONG CDECL os2_GpiEndArea(ULONG hps) {
+    HDC hdc = (HDC)(uintptr_t)hps;
+    if (!hdc) return 0;
+    EndPath(hdc);
+    StrokeAndFillPath(hdc);
+    return 2; /* GPI_OK */
+}
+
+/* GpiSetAttrs (#588 / 16-bit #97) -> flPrimType: PRIM_LINE(1), PRIM_CHAR(2), PRIM_MARKER(3), PRIM_AREA(4), PRIM_IMAGE(5) */
+BOOL32 CDECL os2_GpiSetAttrs(ULONG hps, LONG lPrimType, ULONG flAttrMask, ULONG flDefMask, PVOID ppbunAttrs) {
+    HDC hdc = (HDC)(uintptr_t)hps;
+    if (!hdc || !ppbunAttrs) return FALSE;
+    (void)flDefMask;
+
+    /* Helper inline de conversão CLR_* -> COLORREF */
+    #define GPI_CLR(c) ( \
+        ((c) == -2 || (c) == 0 || (c) == 7) ? RGB(255,255,255) : \
+        ((c) == -1 || (c) == 1)             ? RGB(0,0,0) : \
+        ((c) == 2)  ? RGB(0,0,128)   : ((c) == 3)  ? RGB(128,0,0) : \
+        ((c) == 4)  ? RGB(255,0,255) : ((c) == 5)  ? RGB(0,128,0) : \
+        ((c) == 6)  ? RGB(0,128,128) : ((c) == 8)  ? RGB(128,128,128) : \
+        ((c) == 9)  ? RGB(0,0,255)   : ((c) == 10) ? RGB(255,0,0) : \
+        ((c) == 11) ? RGB(128,0,128) : ((c) == 12) ? RGB(0,255,0) : \
+        ((c) == 13) ? RGB(0,255,255) : ((c) == 14) ? RGB(128,128,0) : \
+        ((c) == 15) ? RGB(192,192,192) : RGB(((c)>>16)&0xFF, ((c)>>8)&0xFF, (c)&0xFF) )
+
+    if (lPrimType == 1) { /* PRIM_LINE */
+        POS2_LINEBUNDLE plb = (POS2_LINEBUNDLE)ppbunAttrs;
+        if (flAttrMask & 0x0001U) { /* LBB_COLOR */
+            HPEN hp = CreatePen(PS_SOLID, 1, GPI_CLR(plb->lColor));
+            HGDIOBJ old = SelectObject(hdc, hp);
+            if (old) DeleteObject(old);
+        }
+    } else if (lPrimType == 2) { /* PRIM_CHAR */
+        POS2_CHARBUNDLE pcb = (POS2_CHARBUNDLE)ppbunAttrs;
+        if (flAttrMask & 0x0001U) SetTextColor(hdc, GPI_CLR(pcb->lColor));     /* CBB_COLOR */
+        if (flAttrMask & 0x0002U) SetBkColor(hdc, GPI_CLR(pcb->lBackColor));   /* CBB_BACK_COLOR */
+        if (flAttrMask & 0x0010U) os2_GpiSetCharSet(hps, pcb->usSet);          /* CBB_SET */
+    } else if (lPrimType == 4) { /* PRIM_AREA */
+        POS2_AREABUNDLE pab = (POS2_AREABUNDLE)ppbunAttrs;
+        if (flAttrMask & 0x0001U) { /* ABB_COLOR */
+            HBRUSH hb = CreateSolidBrush(GPI_CLR(pab->lColor));
+            HGDIOBJ old = SelectObject(hdc, hb);
+            if (old) DeleteObject(old);
+        }
+    }
+    #undef GPI_CLR
+    return TRUE;
 }
 
 /* =========================================================================
@@ -449,6 +704,51 @@ uint32_t CDECL os2_Gpi32SetLineWidthGeom(CPU386_STATE *cpu) {
     return (uint32_t)os2_GpiSetLineWidthGeom(args[0], (LONG)args[1]);
 }
 
+uint32_t CDECL os2_Gpi32BeginElement(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiBeginElement(args[0], (LONG)args[1], (const char *)(uintptr_t)args[2]);
+}
+
+uint32_t CDECL os2_Gpi32CharString(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiCharString(args[0], (LONG)args[1], (const char *)(uintptr_t)args[2]);
+}
+
+uint32_t CDECL os2_Gpi32CreateLogFont(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiCreateLogFont(args[0], (PVOID)(uintptr_t)args[1], (LONG)args[2], (POS2_FATTRS)(uintptr_t)args[3]);
+}
+
+uint32_t CDECL os2_Gpi32EndArea(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiEndArea(args[0]);
+}
+
+uint32_t CDECL os2_Gpi32FullArc(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiFullArc(args[0], (LONG)args[1], (LONG)args[2]);
+}
+
+uint32_t CDECL os2_Gpi32SetArcParams(CPU386_STATE *cpu) {
+uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+return (uint32_t)os2_GpiSetArcParams(args[0], (POS2_ARCPARAMS)(uintptr_t)args[1]);
+}
+
+uint32_t CDECL os2_Gpi32SetCharBox(CPU386_STATE *cpu) {
+uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+return (uint32_t)os2_GpiSetCharBox(args[0], (POS2_SIZEF)(uintptr_t)args[1]);
+}
+
+uint32_t CDECL os2_Gpi32SetCharSet(CPU386_STATE *cpu) {
+uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+return (uint32_t)os2_GpiSetCharSet(args[0], (LONG)args[1]);
+}
+
+uint32_t CDECL os2_Gpi32SetAttrs(CPU386_STATE *cpu) {
+uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+return (uint32_t)os2_GpiSetAttrs(args[0], (LONG)args[1], args[2], args[3], (PVOID)(uintptr_t)args[4]);
+}
+
 /* =========================================================================
  * 16-BIT NE THUNKS (CPU286_CONTEXT)
  * ========================================================================= */
@@ -571,4 +871,88 @@ uint16_t CDECL os2_Gpi16QueryRegionRects(CPU286_Context *ctx) {
     POS2_RGNRECT prgnControl = (ctl_sel || ctl_off) ? (POS2_RGNRECT)mode16to32(ctl_sel, ctl_off) : NULL;
     POS2_RECTL prclRect      = (rct_sel || rct_off) ? (POS2_RECTL)mode16to32(rct_sel, rct_off)   : NULL;
     return os2_GpiQueryRegionRects(hps, hrgn, prclBound, prgnControl, prclRect) ? 1 : 0;
+}
+
+/* Gpi16BeginElement (Ord 70) -> 12 bytes: (HPS hps, LONG lType, PSZ pszDesc) */
+uint16_t CDECL os2_Gpi16BeginElement(CPU286_Context *ctx) {
+uint32_t hps      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 8);
+int32_t  lType    = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+uint16_t desc_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+uint16_t desc_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+const char *psz   = (desc_sel || desc_off) ? (const char *)mode16to32(desc_sel, desc_off) : NULL;
+return os2_GpiBeginElement(hps, (LONG)lType, psz) ? 1 : 0;
+}
+
+/* Gpi16SetAttrs (Ord 97) -> 18 bytes: (HPS hps, SHORT lPrimType, ULONG flAttrMask, ULONG flDefMask, PBUNDLE ppbunAttrs) */
+uint16_t CDECL os2_Gpi16SetAttrs(CPU286_Context *ctx) {
+uint32_t hps       = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 14);
+int16_t  lPrimType = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 12);
+uint32_t flAttr    = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 8);
+uint32_t flDef     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+uint16_t bun_sel   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+uint16_t bun_off   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+PVOID pbun         = (bun_sel || bun_off) ? mode16to32(bun_sel, bun_off) : NULL;
+return os2_GpiSetAttrs(hps, (LONG)lPrimType, flAttr, flDef, pbun) ? 1 : 0;
+}
+
+/* Gpi16SetArcParams (Ord 134) -> 8 bytes: (HPS hps, PARCPARAMS parcp) */
+uint16_t CDECL os2_Gpi16SetArcParams(CPU286_Context *ctx) {
+uint32_t hps     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+uint16_t arc_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+uint16_t arc_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+POS2_ARCPARAMS parcp = (arc_sel || arc_off) ? (POS2_ARCPARAMS)mode16to32(arc_sel, arc_off) : NULL;
+return os2_GpiSetArcParams(hps, parcp) ? 1 : 0;
+}
+
+/* Gpi16FullArc (Ord 137) -> 10 bytes: (HPS hps, SHORT lControl, FIXED fxMultiplier) */
+uint16_t CDECL os2_Gpi16FullArc(CPU286_Context *ctx) {
+uint32_t hps          = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
+int16_t  lControl     = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+int32_t  fxMultiplier = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+return (uint16_t)os2_GpiFullArc(hps, (LONG)lControl, (LONG)fxMultiplier);
+}
+
+/* Gpi16EndArea (Ord 151) -> 4 bytes: (HPS hps) */
+uint16_t CDECL os2_Gpi16EndArea(CPU286_Context *ctx) {
+uint32_t hps = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+return (uint16_t)os2_GpiEndArea(hps);
+}
+
+/* Gpi16CreateLogFont (Ord 154) -> 14 bytes: (HPS hps, PSTR8 pName, SHORT lcid, PFATTRS pfat) */
+uint16_t CDECL os2_Gpi16CreateLogFont(CPU286_Context *ctx) {
+uint32_t hps      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 10);
+uint16_t nam_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 8);
+uint16_t nam_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 6);
+int16_t  lcid     = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+uint16_t fat_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+uint16_t fat_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+PVOID pName       = (nam_sel || nam_off) ? mode16to32(nam_sel, nam_off) : NULL;
+POS2_FATTRS pfat  = (fat_sel || fat_off) ? (POS2_FATTRS)mode16to32(fat_sel, fat_off) : NULL;
+return (uint16_t)os2_GpiCreateLogFont(hps, pName, (LONG)lcid, pfat);
+}
+
+/* Gpi16SetCharSet (Ord 168) -> 6 bytes: (HPS hps, SHORT lcid) */
+uint16_t CDECL os2_Gpi16SetCharSet(CPU286_Context *ctx) {
+uint32_t hps  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
+int16_t  lcid = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+return os2_GpiSetCharSet(hps, (LONG)lcid) ? 1 : 0;
+}
+
+/* Gpi16SetCharBox (Ord 170) -> 8 bytes: (HPS hps, PSIZEF psizfxBox) */
+uint16_t CDECL os2_Gpi16SetCharBox(CPU286_Context *ctx) {
+uint32_t hps     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+uint16_t box_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+uint16_t box_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+POS2_SIZEF pbox  = (box_sel || box_off) ? (POS2_SIZEF)mode16to32(box_sel, box_off) : NULL;
+return os2_GpiSetCharBox(hps, pbox) ? 1 : 0;
+}
+
+/* Gpi16CharString (Ord 180) -> 12 bytes: (HPS hps, LONG lCount, PCH pchString) */
+uint16_t CDECL os2_Gpi16CharString(CPU286_Context *ctx) {
+uint32_t hps     = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 8);
+int32_t  lCount  = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+uint16_t str_sel = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 2);
+uint16_t str_off = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+const char *psz  = (str_sel || str_off) ? (const char *)mode16to32(str_sel, str_off) : NULL;
+return (uint16_t)os2_GpiCharString(hps, (LONG)lCount, psz);
 }
