@@ -880,6 +880,163 @@ BOOL32 CDECL os2_WinEnableWindowUpdate(ULONG hwnd, BOOL32 fEnable, BOOL32 fVisib
     return TRUE;
 }
 
+/* WinDrawText (#913 / 16-bit #267) */
+LONG CDECL os2_WinDrawText(ULONG hps, LONG cchText, const char *lpchText,
+                           POS2_RECTL prcl, LONG clrFore, LONG clrBack, ULONG rgfCmd) {
+    HDC hdc = (HDC)(uintptr_t)hps;
+    HWND hwnd = WindowFromDC(hdc);
+    RECT rcWin, rcClient;
+    char text_buf[1024];
+    int len = 0;
+
+    if (!hdc || !lpchText || !prcl) return 0;
+
+    if (cchText < 0) {
+        len = (int)strlen(lpchText);
+    } else {
+        len = (int)cchText;
+    }
+    if (len <= 0) return 0;
+    if (len >= (int)sizeof(text_buf)) len = (int)sizeof(text_buf) - 1;
+
+    /* Converte CP850/OEM do OS/2 para ANSI Win32 e '~' para '&' se DT_MNEMONIC */
+    char oem_tmp[1024];
+    int j = 0;
+    for (int i = 0; i < len && j < (int)sizeof(oem_tmp) - 1; i++) {
+        if ((rgfCmd & 0x2000U) && lpchText[i] == '~') { /* DT_MNEMONIC */
+            oem_tmp[j++] = '&';
+        } else {
+            oem_tmp[j++] = lpchText[i];
+        }
+    }
+    oem_tmp[j] = '\0';
+    OemToCharBuffA(oem_tmp, text_buf, (DWORD)j);
+    text_buf[j] = '\0';
+
+    /* Inverte eixo Y do OS/2 (bottom->top) para Win32 (top->bottom) */
+    rcWin.left  = prcl->xLeft;
+    rcWin.right = prcl->xRight;
+    if (hwnd && GetClientRect(hwnd, &rcClient)) {
+        int h = rcClient.bottom - rcClient.top;
+        rcWin.top    = h - prcl->yTop;
+        rcWin.bottom = h - prcl->yBottom;
+    } else {
+        rcWin.top    = prcl->yBottom;
+        rcWin.bottom = prcl->yTop;
+    }
+
+    /* Mapeia flags DT_* do OS/2 PM para Win32 DrawTextA */
+    UINT dt_flags = 0;
+    if (rgfCmd & 0x0100U) dt_flags |= DT_CENTER;
+    else if (rgfCmd & 0x0200U) dt_flags |= DT_RIGHT;
+    else dt_flags |= DT_LEFT;
+
+    if (rgfCmd & 0x0400U) dt_flags |= DT_VCENTER | DT_SINGLELINE;
+    else if (rgfCmd & 0x0800U) dt_flags |= DT_BOTTOM | DT_SINGLELINE;
+    else dt_flags |= DT_TOP;
+
+    if (rgfCmd & 0x4000U) dt_flags |= DT_WORDBREAK;
+    else if (!(dt_flags & DT_SINGLELINE)) dt_flags |= DT_SINGLELINE;
+
+    if (!(rgfCmd & 0x2000U)) dt_flags |= DT_NOPREFIX;
+    if (rgfCmd & 0x0010U)    dt_flags |= DT_CALCRECT; /* DT_QUERYEXTENT */
+
+    if (rgfCmd & 0x0040U) { /* DT_ERASERECT */
+        HBRUSH hBr = CreateSolidBrush(map_os2_color_to_win32(clrBack));
+        FillRect(hdc, &rcWin, hBr);
+        DeleteObject(hBr);
+    }
+
+    int old_bk = SetBkMode(hdc, (rgfCmd & 0x0080U) ? OPAQUE : TRANSPARENT); /* DT_TEXTATTRS */
+    COLORREF old_fg = SetTextColor(hdc, map_os2_color_to_win32(clrFore));
+    COLORREF old_bg = SetBkColor(hdc, map_os2_color_to_win32(clrBack));
+
+    int height = DrawTextA(hdc, text_buf, j, &rcWin, dt_flags);
+
+    SetTextColor(hdc, old_fg);
+    SetBkColor(hdc, old_bg);
+    SetBkMode(hdc, old_bk);
+
+    if (rgfCmd & 0x0010U) { /* Devolve retângulo calculado se DT_QUERYEXTENT */
+        prcl->xRight = rcWin.right;
+        if (hwnd && GetClientRect(hwnd, &rcClient)) {
+            int h = rcClient.bottom - rcClient.top;
+            prcl->yBottom = h - rcWin.bottom;
+        } else {
+            prcl->yTop = rcWin.bottom;
+        }
+    }
+
+    return (height > 0) ? (LONG)j : 0;
+}
+
+/* WinQueryWindowPtr (#839 / 16-bit #269) */
+PVOID CDECL os2_WinQueryWindowPtr(ULONG hwnd, LONG index) {
+    HWND target = (HWND)(uintptr_t)hwnd;
+    if (!target) return NULL;
+
+    if (index == OS2_QWL_USER) { /* 0 */
+        return (PVOID)GetWindowLongPtrA(target, GWLP_USERDATA);
+    }
+    if (index == -2) { /* QWP_PFNWP */
+        uint16_t sel = (uint16_t)(uintptr_t)GetPropA(target, "WineOS2Wp16Sel");
+        uint16_t off = (uint16_t)(uintptr_t)GetPropA(target, "WineOS2Wp16Off");
+        if (sel || off) {
+            return (PVOID)(uintptr_t)(((uint32_t)sel << 16) | off);
+        }
+        PVOID sub = (PVOID)GetPropA(target, "WineOS2SubProc");
+        if (sub) return sub;
+        return (PVOID)GetPropA(target, "WineOS2DlgProc");
+    }
+    return (PVOID)GetWindowLongPtrA(target, (int)index);
+}
+
+/* WinSetWindowPtr (#876 / 16-bit #270) */
+BOOL32 CDECL os2_WinSetWindowPtr(ULONG hwnd, LONG index, PVOID p) {
+    HWND target = (HWND)(uintptr_t)hwnd;
+    if (!target) return FALSE;
+
+    if (index == OS2_QWL_USER) { /* 0 */
+        SetWindowLongPtrA(target, GWLP_USERDATA, (LONG_PTR)p);
+        return TRUE;
+    }
+    if (index == -2) { /* QWP_PFNWP */
+        uint32_t val = (uint32_t)(uintptr_t)p;
+        /* Se vier de código 16-bit, atualiza os seletores 16-bit se já estiver em modo 16-bit */
+        if (GetPropA(target, "WineOS2Wp16Sel") || GetPropA(target, "WineOS2Wp16Off")) {
+            SetPropA(target, "WineOS2Wp16Sel", (HANDLE)(uintptr_t)((val >> 16) & 0xFFFFU));
+            SetPropA(target, "WineOS2Wp16Off", (HANDLE)(uintptr_t)(val & 0xFFFFU));
+        } else {
+            SetPropA(target, "WineOS2SubProc", (HANDLE)p);
+        }
+        return TRUE;
+    }
+    SetWindowLongPtrA(target, (int)index, (LONG_PTR)p);
+    return TRUE;
+}
+
+/* WinInvalidateRegion (#766 / 16-bit #48) */
+BOOL32 CDECL os2_WinInvalidateRegion(ULONG hwnd, ULONG hrgn, BOOL32 fIncludeChildren) {
+    HWND target = (HWND)(uintptr_t)hwnd;
+    (void)fIncludeChildren;
+    if (!target) return FALSE;
+
+    if (!hrgn || hrgn == 1) { /* HRGN_NULL / NULLREGION -> invalida toda a área cliente */
+        return InvalidateRect(target, NULL, TRUE) ? TRUE : FALSE;
+    }
+    return InvalidateRgn(target, (HRGN)(uintptr_t)hrgn, TRUE) ? TRUE : FALSE;
+}
+
+/* WinSetActiveWindow (#851 / 16-bit #79) */
+BOOL32 CDECL os2_WinSetActiveWindow(ULONG hwndDesktop, ULONG hwnd) {
+    (void)hwndDesktop;
+    if (!hwnd) return FALSE;
+    HWND target = (HWND)(uintptr_t)hwnd;
+    SetActiveWindow(target);
+    BringWindowToTop(target);
+    return TRUE;
+}
+
 /* =========================================================================
  * 32-BIT LX THUNKS (CPU386_STATE)
  * ========================================================================= */
@@ -1163,6 +1320,39 @@ uint32_t CDECL os2_Win32EnableWindow(CPU386_STATE *cpu) {
 uint32_t CDECL os2_Win32EnableWindowUpdate(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return (uint32_t)os2_WinEnableWindowUpdate(args[0], (BOOL32)args[1], (BOOL32)args[2]);
+}
+
+uint32_t CDECL os2_Win32DrawText(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinDrawText(
+        args[0],
+        (LONG)args[1],
+        (const char *)(uintptr_t)args[2],
+        (POS2_RECTL)(uintptr_t)args[3],
+        (LONG)args[4],
+        (LONG)args[5],
+        args[6]
+    );
+}
+
+uint32_t CDECL os2_Win32QueryWindowPtr(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)(uintptr_t)os2_WinQueryWindowPtr(args[0], (LONG)args[1]);
+}
+
+uint32_t CDECL os2_Win32SetWindowPtr(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinSetWindowPtr(args[0], (LONG)args[1], (PVOID)(uintptr_t)args[2]);
+}
+
+uint32_t CDECL os2_Win32InvalidateRegion(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinInvalidateRegion(args[0], args[1], (BOOL32)args[2]);
+}
+
+uint32_t CDECL os2_Win32SetActiveWindow(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_WinSetActiveWindow(args[0], args[1]);
 }
 
 /* =========================================================================
@@ -1633,4 +1823,67 @@ uint16_t CDECL os2_Win16Alarm(CPU286_Context *ctx) {
 uint32_t CDECL os2_Win16OpenWindowDC(CPU286_Context *ctx) {
     uint32_t hwnd = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
     return cpu286_ret32(ctx, (uint32_t)os2_WinOpenWindowDC(hwnd));
+}
+
+/* Win16DrawText (Ord 267) -> 24 bytes:
+ * SHORT APIENTRY WinDrawText(HPS hps, SHORT cchText, PCH lpchText, PRECTL prcl,
+ *                            LONG clrFore, LONG clrBack, USHORT rgfCmd) */
+uint16_t CDECL os2_Win16DrawText(CPU286_Context *ctx) {
+    uint32_t hps      = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 20);
+    int16_t  cchText  = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 18);
+    uint16_t txt_sel  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 16);
+    uint16_t txt_off  = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 14);
+    uint16_t rc_sel   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 12);
+    uint16_t rc_off   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 10);
+    int32_t  clrFore  = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 6);
+    int32_t  clrBack  = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t rgfCmd   = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    const char *lpchText = (txt_sel || txt_off) ? (const char *)mode16to32(txt_sel, txt_off) : NULL;
+    POS2_RECTL prcl      = (rc_sel || rc_off)   ? (POS2_RECTL)mode16to32(rc_sel, rc_off)     : NULL;
+
+    return (uint16_t)os2_WinDrawText(hps, (LONG)cchText, lpchText, prcl, (LONG)clrFore, (LONG)clrBack, (ULONG)rgfCmd);
+}
+
+/* Win16QueryWindowPtr (Ord 269) -> 6 bytes:
+ * PVOID APIENTRY WinQueryWindowPtr(HWND hwnd, SHORT index) */
+uint32_t CDECL os2_Win16QueryWindowPtr(CPU286_Context *ctx) {
+    uint32_t hwnd  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    int16_t  index = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 0);
+    PVOID ptr = os2_WinQueryWindowPtr(hwnd, (LONG)index);
+    return cpu286_ret32(ctx, (uint32_t)(uintptr_t)ptr);
+}
+
+/* Win16SetWindowPtr (Ord 270) -> 10 bytes:
+ * BOOL APIENTRY WinSetWindowPtr(HWND hwnd, SHORT index, PVOID p) */
+uint16_t CDECL os2_Win16SetWindowPtr(CPU286_Context *ctx) {
+    uint32_t hwnd  = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    int16_t  index = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint32_t p_far = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+
+    HWND target = (HWND)(uintptr_t)hwnd;
+    if (!target) return 0;
+
+    if (index == -2) { /* QWP_PFNWP em 16-bit guarda SEL:OFF */
+        SetPropA(target, "WineOS2Wp16Sel", (HANDLE)(uintptr_t)((p_far >> 16) & 0xFFFFU));
+        SetPropA(target, "WineOS2Wp16Off", (HANDLE)(uintptr_t)(p_far & 0xFFFFU));
+        return 1;
+    }
+    return os2_WinSetWindowPtr(hwnd, (LONG)index, (PVOID)(uintptr_t)p_far) ? 1 : 0;
+}
+
+/* Win16InvalidateRegion (Ord 48) -> 10 bytes:
+ * BOOL APIENTRY WinInvalidateRegion(HWND hwnd, HRGN hrgn, BOOL fIncludeChildren) */
+uint16_t CDECL os2_Win16InvalidateRegion(CPU286_Context *ctx) {
+    uint32_t hwnd   = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
+    uint32_t hrgn   = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 2);
+    uint16_t fChild = *(uint16_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinInvalidateRegion(hwnd, hrgn, (BOOL32)fChild) ? 1 : 0;
+}
+
+/* Win16SetActiveWindow (Ord 79) -> 8 bytes: (HWND hwndDesktop, HWND hwnd) */
+uint16_t CDECL os2_Win16SetActiveWindow(CPU286_Context *ctx) {
+    uint32_t hwndDesktop = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint32_t hwnd        = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_WinSetActiveWindow(hwndDesktop, hwnd) ? 1 : 0;
 }
