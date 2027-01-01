@@ -141,14 +141,14 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
 
 
         /* 32-bit Syscalls (Official IBM OS/2 32-bit Ordinals) */
-        pfnRegister32("PMGPI", 352, "GPIBEGINELEMENT",  os2_Gpi32BeginElement);
+        pfnRegister32("PMGPI", 353, "GPIBEGINELEMENT",  os2_Gpi32BeginElement);
         pfnRegister32("PMGPI", 356, "GPIBOX",              os2_Gpi32Box);
         pfnRegister32("PMGPI", 358, "GPICHARSTRING",    os2_Gpi32CharString);
         pfnRegister32("PMGPI", 359, "GPICHARSTRINGAT",     os2_Gpi32CharStringAt);
         pfnRegister32("PMGPI", 361, "GPICLOSESEGMENT",     os2_Gpi32CloseSegment);
         pfnRegister32("PMGPI", 368, "GPICREATELOGFONT", os2_Gpi32CreateLogFont);
         pfnRegister32("PMGPI", 370, "GPICREATEREGION",     os2_Gpi32CreateRegion);
-        pfnRegister32("PMGPI", 375, "GPIDELETEBITMAP",     os2_Gpi32DeleteBitmap);
+        pfnRegister32("PMGPI", 371, "GPIDELETEBITMAP",     os2_Gpi32DeleteBitmap);
         pfnRegister32("PMGPI", 377, "GPIDELETESEGMENTS",   os2_Gpi32DeleteSegments);
         pfnRegister32("PMGPI", 385, "GPIENDAREA",       os2_Gpi32EndArea);
         pfnRegister32("PMGPI", 393, "GPIFULLARC",       os2_Gpi32FullArc);
