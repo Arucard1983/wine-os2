@@ -10,6 +10,7 @@
 89  cdecl DosSetVec(long ptr ptr) os2_DosSetVec
 92  cdecl DosGetVersion(ptr) os2_DosGetVersion
 111 cdecl DosKillThread(long) os2_DosKillThread
+212 cdecl DosError(long) os2_DosError
 218 cdecl DosSetFileInfo(long long ptr long) os2_DosSetFileInfo
 219 cdecl DosSetPathInfo(ptr long ptr long long) os2_DosSetPathInfo
 220 cdecl DosSetDefaultDisk(long) os2_DosSetDefaultDisk
@@ -90,10 +91,9 @@
 355 cdecl DosUnsetExceptionHandler(ptr) os2_DosUnsetExceptionHandler
 356 cdecl DosRaiseException(ptr) os2_DosRaiseException
 357 cdecl DosUnwindException(ptr ptr ptr) os2_DosUnwindException
+360 cdecl DosQueryModFromEIP(ptr ptr long ptr ptr long) os2_DosQueryModFromEIP
 378 cdecl DosSetSignalExceptionFocus(long ptr) os2_DosSetSignalExceptionFocus
-382 cdecl DosError(long) os2_DosError
 395 cdecl DosQueryCtryInfo(long ptr ptr ptr) os2_DosQueryCtryInfo
-418 cdecl DosQueryModFromEIP(ptr ptr long ptr ptr long) os2_DosQueryModFromEIP
 425 cdecl DosFlatToSel(long) os2_DosFlatToSel
 426 cdecl DosSelToFlat(long) os2_DosSelToFlat
 669 cdecl DosStartSession(ptr ptr ptr) os2_DosStartSession
@@ -144,7 +144,6 @@
 10091 cdecl Dos16GetEnv(ptr) os2_Dos16GetEnv
 10092 cdecl Dos16GetVersion(ptr) os2_Dos16GetVersion
 10094 cdecl Dos16GetPID(ptr) os2_Dos16GetPID
-10096 cdecl Dos16SelectDisk2(ptr) os2_Dos16SelectDisk
 10127 cdecl Dos16MemAvail(ptr) os2_Dos16MemAvail
 10130 cdecl Dos16GetCp(ptr) os2_Dos16GetCp
 10137 cdecl Dos16Read(ptr) os2_Dos16Read
@@ -173,6 +172,7 @@
 20089 cdecl Dos32SetVec(ptr) os2_Dos32SetVec
 20092 cdecl Dos32GetVersion(ptr) os2_Dos32GetVersion
 20111 cdecl Dos32KillThread(ptr) os2_Dos32KillThread
+20212 cdecl Dos32Error(ptr) os2_Dos32Error
 20218 cdecl Dos32SetFileInfo(ptr) os2_Dos32SetFileInfo
 20219 cdecl Dos32SetPathInfo(ptr) os2_Dos32SetPathInfo
 20220 cdecl Dos32SetDefaultDisk(ptr) os2_Dos32SetDefaultDisk
@@ -253,10 +253,9 @@
 20355 cdecl Dos32UnsetExceptionHandler(ptr) os2_Dos32UnsetExceptionHandler
 20356 cdecl Dos32RaiseException(ptr) os2_Dos32RaiseException
 20357 cdecl Dos32UnwindException(ptr) os2_Dos32UnwindException
+20360 cdecl Dos32QueryModFromEIP(ptr) os2_Dos32QueryModFromEIP
 20378 cdecl Dos32SetSignalExceptionFocus(ptr) os2_Dos32SetSignalExceptionFocus
-20382 cdecl Dos32Error(ptr) os2_Dos32Error
 20395 cdecl Dos32QueryCtryInfo(ptr) os2_Dos32QueryCtryInfo
-20418 cdecl Dos32QueryModFromEIP(ptr) os2_Dos32QueryModFromEIP
 20425 cdecl Dos32FlatToSel(ptr) os2_Dos32FlatToSel
 20426 cdecl Dos32SelToFlat(ptr) os2_Dos32SelToFlat
 20669 cdecl Dos32StartSession(ptr) os2_Dos32StartSession
