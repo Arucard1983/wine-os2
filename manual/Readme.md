@@ -47,3 +47,6 @@ Welcome to the **Wine-OS/2** documentation. This manual covers building and conf
 10. **[Networking & TCP/IP Subsystems (SO32DLL / TCP32DLL)](networking.md)**
     * BSD sockets (`so32dll.dll`) and DNS/byte-order utilities (`tcp32dll.dll`) bridged to Winsock2 (`ws2_32.dll`), including `FIONBIO` ioctl and `SOCEWOULDBLOCK` error translation.
 
+11. **[Workplace Shell & Desktop Integration (`PMWP.DLL`)](workplace-shell.md)**
+    * Persistent WPS object registry (`HKCU\Software\Wine\WineOS2\WPS`) and `OBJECTID=<...>` resolution.
+    * Translating `WinCreateObject` and `WinSetObjectData` setup strings into native Linux `.desktop` launchers.
