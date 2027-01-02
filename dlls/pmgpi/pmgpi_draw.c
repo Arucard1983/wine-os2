@@ -167,6 +167,13 @@ BOOL32 CDECL os2_GpiSetColor(ULONG hps, LONG lColor) {
     hPen = CreatePen(PS_SOLID, 1, cr);
     hOldPen = (HPEN)SelectObject(hdc, hPen);
     if (hOldPen && hOldPen != GetStockObject(BLACK_PEN)) DeleteObject(hOldPen);
+
+    HBRUSH hBrush = CreateSolidBrush(cr);
+    HBRUSH hOldBrush = (HBRUSH)SelectObject(hdc, hBrush);
+    if (hOldBrush && hOldBrush != GetStockObject(WHITE_BRUSH) && hOldBrush != GetStockObject(BLACK_BRUSH)) {
+        DeleteObject(hOldBrush);
+    }
+
     return TRUE;
 }
 
@@ -408,12 +415,33 @@ LONG CDECL os2_GpiFullArc(ULONG hps, LONG lControl, LONG fxMultiplier) {
     return 2; /* GPI_OK */
 }
 
-/* GpiEndArea (#385 / 16-bit #151) */
+/* Shared state between GpiBeginArea / GpiEndArea */
+static ULONG g_area_options = 0;
+
+/* GpiBeginArea (#326 / 16-bit #150) */
+BOOL32 CDECL os2_GpiBeginArea(ULONG hps, ULONG flOptions) {
+    HDC hdc = (HDC)(uintptr_t)hps;
+    if (!hdc) return FALSE;
+
+    g_area_options = flOptions;
+    /* BA_WINDING = 0x0002, BA_ALTERNATE = 0x0000 */
+    SetPolyFillMode(hdc, (flOptions & 0x0002U) ? WINDING : ALTERNATE);
+    return BeginPath(hdc) ? TRUE : FALSE;
+}
+
+/* GpiEndArea (#385 / 16-bit #151) - versão corrigida */
 LONG CDECL os2_GpiEndArea(ULONG hps) {
     HDC hdc = (HDC)(uintptr_t)hps;
     if (!hdc) return 0;
-    EndPath(hdc);
-    StrokeAndFillPath(hdc);
+
+    if (!EndPath(hdc)) return 0;
+
+    /* BA_BOUNDARY = 0x0001 */
+    if (g_area_options & 0x0001U) {
+        StrokeAndFillPath(hdc);
+    } else {
+        FillPath(hdc);
+    }
     return 2; /* GPI_OK */
 }
 
@@ -424,7 +452,7 @@ BOOL32 CDECL os2_GpiSetAttrs(ULONG hps, LONG lPrimType, ULONG flAttrMask, ULONG 
     (void)flDefMask;
 
     /* Helper inline de conversão CLR_* -> COLORREF */
-    #define GPI_CLR(c) ( \
+    #define map_os2_color(c) ( \
         ((c) == -2 || (c) == 0 || (c) == 7) ? RGB(255,255,255) : \
         ((c) == -1 || (c) == 1)             ? RGB(0,0,0) : \
         ((c) == 2)  ? RGB(0,0,128)   : ((c) == 3)  ? RGB(128,0,0) : \
@@ -438,24 +466,24 @@ BOOL32 CDECL os2_GpiSetAttrs(ULONG hps, LONG lPrimType, ULONG flAttrMask, ULONG 
     if (lPrimType == 1) { /* PRIM_LINE */
         POS2_LINEBUNDLE plb = (POS2_LINEBUNDLE)ppbunAttrs;
         if (flAttrMask & 0x0001U) { /* LBB_COLOR */
-            HPEN hp = CreatePen(PS_SOLID, 1, GPI_CLR(plb->lColor));
+            HPEN hp = CreatePen(PS_SOLID, 1, map_os2_color(plb->lColor));
             HGDIOBJ old = SelectObject(hdc, hp);
             if (old) DeleteObject(old);
         }
     } else if (lPrimType == 2) { /* PRIM_CHAR */
         POS2_CHARBUNDLE pcb = (POS2_CHARBUNDLE)ppbunAttrs;
-        if (flAttrMask & 0x0001U) SetTextColor(hdc, GPI_CLR(pcb->lColor));     /* CBB_COLOR */
-        if (flAttrMask & 0x0002U) SetBkColor(hdc, GPI_CLR(pcb->lBackColor));   /* CBB_BACK_COLOR */
+        if (flAttrMask & 0x0001U) SetTextColor(hdc, map_os2_color(pcb->lColor));     /* CBB_COLOR */
+        if (flAttrMask & 0x0002U) SetBkColor(hdc, map_os2_color(pcb->lBackColor));   /* CBB_BACK_COLOR */
         if (flAttrMask & 0x0010U) os2_GpiSetCharSet(hps, pcb->usSet);          /* CBB_SET */
     } else if (lPrimType == 4) { /* PRIM_AREA */
         POS2_AREABUNDLE pab = (POS2_AREABUNDLE)ppbunAttrs;
         if (flAttrMask & 0x0001U) { /* ABB_COLOR */
-            HBRUSH hb = CreateSolidBrush(GPI_CLR(pab->lColor));
+            HBRUSH hb = CreateSolidBrush(map_os2_color(pab->lColor));
             HGDIOBJ old = SelectObject(hdc, hb);
             if (old) DeleteObject(old);
         }
     }
-    #undef GPI_CLR
+    #undef map_os2_color
     return TRUE;
 }
 
@@ -719,6 +747,11 @@ uint32_t CDECL os2_Gpi32CreateLogFont(CPU386_STATE *cpu) {
     return (uint32_t)os2_GpiCreateLogFont(args[0], (PVOID)(uintptr_t)args[1], (LONG)args[2], (POS2_FATTRS)(uintptr_t)args[3]);
 }
 
+uint32_t CDECL os2_Gpi32BeginArea(CPU386_STATE *cpu) {
+    uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
+    return (uint32_t)os2_GpiBeginArea(args[0], args[1]);
+}
+
 uint32_t CDECL os2_Gpi32EndArea(CPU386_STATE *cpu) {
     uint32_t *args = (uint32_t *)(uintptr_t)cpu->esp;
     return (uint32_t)os2_GpiEndArea(args[0]);
@@ -910,6 +943,12 @@ uint32_t hps          = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 6);
 int16_t  lControl     = *(int16_t  *)mode16to32(ctx->ss, ctx->sp + 4);
 int32_t  fxMultiplier = *(int32_t  *)mode16to32(ctx->ss, ctx->sp + 0);
 return (uint16_t)os2_GpiFullArc(hps, (LONG)lControl, (LONG)fxMultiplier);
+}
+
+uint16_t CDECL os2_Gpi16BeginArea(CPU286_Context *ctx) {
+    uint32_t hps       = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 4);
+    uint32_t flOptions = *(uint32_t *)mode16to32(ctx->ss, ctx->sp + 0);
+    return os2_GpiBeginArea(hps, flOptions) ? 1 : 0;
 }
 
 /* Gpi16EndArea (Ord 151) -> 4 bytes: (HPS hps) */

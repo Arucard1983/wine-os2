@@ -4,6 +4,7 @@
 # =========================================================================
 # MASTER OS/2 NATIVE CORE FUNCTIONS (Official OS/2 32-bit Ordinals)
 # =========================================================================
+352 cdecl GpiBeginArea(long long) os2_GpiBeginArea
 353 cdecl GpiBeginElement(long long ptr) os2_GpiBeginElement
 356 cdecl GpiBox(long long ptr long long) os2_GpiBox
 358 cdecl GpiCharString(long long ptr) os2_GpiCharString
@@ -52,6 +53,7 @@
 10134 cdecl Gpi16SetArcParams(ptr) os2_Gpi16SetArcParams
 10136 cdecl Gpi16PointArc(ptr) os2_Gpi16PointArc
 10137 cdecl Gpi16FullArc(ptr) os2_Gpi16FullArc
+10150 cdecl Gpi16BeginArea(ptr) os2_Gpi16BeginArea
 10151 cdecl Gpi16EndArea(ptr) os2_Gpi16EndArea
 10154 cdecl Gpi16CreateLogFont(ptr) os2_Gpi16CreateLogFont
 10168 cdecl Gpi16SetCharSet(ptr) os2_Gpi16SetCharSet
@@ -69,6 +71,7 @@
 # =========================================================================
 # 32-BIT NATIVE OS/2 THUNKS (LX Subsystem - Offset 20000)
 # =========================================================================
+20352 cdecl Gpi32BeginArea(ptr) os2_Gpi32BeginArea
 20353 cdecl Gpi32BeginElement(ptr) os2_Gpi32BeginElement
 20356 cdecl Gpi32Box(ptr) os2_Gpi32Box
 20358 cdecl Gpi32CharString(ptr) os2_Gpi32CharString

@@ -83,6 +83,9 @@ extern uint32_t CDECL os2_Gpi32SetLineType(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Gpi32SetLineWidth(CPU386_STATE *cpu);
 extern uint32_t CDECL os2_Gpi32SetLineWidthGeom(CPU386_STATE *cpu);
 
+extern uint32_t CDECL os2_Gpi32BeginArea(CPU386_STATE *cpu);
+extern uint16_t CDECL os2_Gpi16BeginArea(CPU286_Context *ctx);
+
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
         HMODULE hCore;
@@ -125,6 +128,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         pfnRegister("PMGPI", 134, "GPISETARCPARAMS",   8, os2_Gpi16SetArcParams);
         pfnRegister("PMGPI", 136, "GPIPOINTARC",         8,  os2_Gpi16PointArc);
         pfnRegister("PMGPI", 137, "GPIFULLARC",       10, os2_Gpi16FullArc);
+        pfnRegister("PMGPI", 150, "GPIBEGINAREA", 8, os2_Gpi16BeginArea);
         pfnRegister("PMGPI", 151, "GPIENDAREA",        4, os2_Gpi16EndArea);
         pfnRegister("PMGPI", 154, "GPICREATELOGFONT", 14, os2_Gpi16CreateLogFont);
         pfnRegister("PMGPI", 168, "GPISETCHARSET",     6, os2_Gpi16SetCharSet);
@@ -141,6 +145,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
 
 
         /* 32-bit Syscalls (Official IBM OS/2 32-bit Ordinals) */
+        pfnRegister32("PMGPI", 352, "GPIBEGINAREA", os2_Gpi32BeginArea);
         pfnRegister32("PMGPI", 353, "GPIBEGINELEMENT",  os2_Gpi32BeginElement);
         pfnRegister32("PMGPI", 356, "GPIBOX",              os2_Gpi32Box);
         pfnRegister32("PMGPI", 358, "GPICHARSTRING",    os2_Gpi32CharString);
