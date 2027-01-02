@@ -13,7 +13,7 @@
 #include "wineos2_286cpu.h"
 #include "wineos2_386cpu.h"
 
-#define OS2_RT_MENU         4
+#define OS2_RT_MENU         3
 #define OS2_FID_MENU        0x8005U
 
 /* OS/2 Menu Item Styles (MIS_*) */
@@ -68,7 +68,6 @@ typedef struct {
 } OS2_MENUTEMPLATE_HDR;
 
 typedef struct {
-    int16_t  iPosition;
     uint16_t afStyle;
     uint16_t afAttribute;
     uint16_t id;
@@ -134,6 +133,7 @@ static size_t parse_os2_menu_level(const uint8_t *buf, size_t size, size_t offse
     const OS2_MENUTEMPLATE_HDR *hdr = (const OS2_MENUTEMPLATE_HDR *)(buf + offset);
     size_t pos = offset + sizeof(OS2_MENUTEMPLATE_HDR);
 
+   
     for (uint16_t i = 0; i < hdr->cItems; i++) {
         if (pos + sizeof(OS2_MENUITEM_HDR) > size) break;
 
@@ -159,10 +159,21 @@ static size_t parse_os2_menu_level(const uint8_t *buf, size_t size, size_t offse
             continue;
         }
 
+        if (style & OS2_MIS_BITMAP) {
+            if (pos + sizeof(uint16_t) <= size) {
+                pos += sizeof(uint16_t);
+            }
+            if (style & OS2_MIS_SUBMENU) {
+                HMENU hSub = CreatePopupMenu();
+                pos = parse_os2_menu_level(buf, size, pos, hSub, FALSE);
+                AppendMenuA(hMenu, MF_POPUP | MF_STRING | win_flags, (UINT_PTR)hSub, "System");
+            }
+            continue;
+        }
+
         char raw_text[256] = {0};
         char win_text[256] = {0};
 
-        /* Read NUL-terminated item label if present */
         if (pos < size) {
             size_t len = 0;
             while (pos + len < size && buf[pos + len] != '\0' && len < sizeof(raw_text) - 1) {
@@ -171,15 +182,23 @@ static size_t parse_os2_menu_level(const uint8_t *buf, size_t size, size_t offse
             }
             raw_text[len] = '\0';
             pos += len;
-            if (pos < size && buf[pos] == '\0') pos++; /* Consume NUL terminator */
+            if (pos < size && buf[pos] == '\0') pos++;
         }
 
         convert_os2_menu_text(raw_text, win_text, sizeof(win_text));
-        if (win_text[0] == '\0' && !(style & OS2_MIS_SEPARATOR)) {
+        if (win_text[0] == '\0') {
             snprintf(win_text, sizeof(win_text), "Item %u", id);
         }
 
         if (style & OS2_MIS_SUBMENU) {
+            /* Alinha se houver 1 byte de padding antes do sub-template */
+            if (pos + sizeof(OS2_MENUTEMPLATE_HDR) <= size) {
+                const OS2_MENUTEMPLATE_HDR *sub = (const OS2_MENUTEMPLATE_HDR *)(buf + pos);
+                if (sub->version != 0 && pos + 1 + sizeof(OS2_MENUTEMPLATE_HDR) <= size) {
+                    const OS2_MENUTEMPLATE_HDR *sub_aligned = (const OS2_MENUTEMPLATE_HDR *)(buf + pos + 1);
+                    if (sub_aligned->version == 0) pos += 1;
+                }
+            }
             HMENU hSub = CreatePopupMenu();
             pos = parse_os2_menu_level(buf, size, pos, hSub, FALSE);
             AppendMenuA(hMenu, MF_POPUP | MF_STRING | win_flags, (UINT_PTR)hSub, win_text);
@@ -204,6 +223,12 @@ HMENU pmwin_build_hmenu_from_resource(ULONG hmod, ULONG idMenu) {
     if (!data || rsrc_size < sizeof(OS2_MENUTEMPLATE_HDR)) {
         return NULL;
     }
+
+    printf("[PMWIN RT_MENU DUMP] ");
+    for (uint32_t k = 0; k < 48 && k < rsrc_size; k++) printf("%02X ", data[k]);
+    printf("\n");
+    fflush(stdout);
+
 
     HMENU hMenu = CreateMenu();
     if (!hMenu) return NULL;

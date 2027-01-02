@@ -80,6 +80,8 @@ typedef struct _OS2_POINTL {
     LONG y;
 } OS2_POINTL, *POS2_POINTL;
 
+extern ULONG pmwin_dispatch_to_first_class32(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
+
 #pragma pack(pop)
 
 /* Search a control by ID from parent window */
@@ -504,7 +506,6 @@ static ULONG dispatch_to_os2_proc(HWND hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
     return (ULONG)DefWindowProcA(hwnd, (UINT)msg, (WPARAM)mp1, (LPARAM)mp2);
 }
 
-
 static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     PFN_OS2_WP pfnSub   = (PFN_OS2_WP)GetPropA(hwnd, "WineOS2SubProc");
     PFN_OS2_WP pfnDlg   = (PFN_OS2_WP)GetPropA(hwnd, "WineOS2DlgProc");
@@ -514,6 +515,14 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
     /* Se for uma janela Frame com filho FID_CLIENT (0x8008), mantém o filho ajustado à área cliente */
     if (msg == WM_SIZE) {
         HWND hClient = GetDlgItem(hwnd, 0x8008);
+        if (msg == WM_COMMAND) {
+            printf("[PMWIN] Frame WM_COMMAND id=%u hClient=%p\n", LOWORD(wParam), hClient);
+            fflush(stdout);
+            if (!hClient) {
+                extern ULONG pmwin_dispatch_to_first_class32(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
+                return (LRESULT)pmwin_dispatch_to_first_class32((ULONG)(uintptr_t)hwnd, OS2_WM_COMMAND, LOWORD(wParam), 0x00000002U);
+            }
+        }
         if (hClient) {
             MoveWindow(hClient, 0, 0, LOWORD(lParam), HIWORD(lParam), TRUE);
         }
@@ -521,6 +530,16 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
     if (!pfnSub && !pfnDlg && !wp16_sel && !wp16_off) {
     HWND hClient = GetDlgItem(hwnd, 0x8008);
+    if (msg == WM_COMMAND) {
+            printf("[PMWIN] Frame WM_COMMAND id=%u hClient=%p\n", LOWORD(wParam), hClient);
+            fflush(stdout);
+            if (!hClient) {
+                extern ULONG pmwin_dispatch_to_first_class32(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
+                return (LRESULT)pmwin_dispatch_to_first_class32(
+                    (ULONG)(uintptr_t)hwnd, OS2_WM_COMMAND, LOWORD(wParam), 0x00000002U
+                );
+            }
+        }
     if (hClient && (msg == WM_COMMAND || msg == WM_CLOSE || msg == WM_CHAR)) {
         return SendMessageA(hClient, msg, wParam, lParam);
     }
@@ -562,7 +581,7 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 return (LRESULT)dispatch_to_os2_proc(hwnd, os2_msg, mp1, 0);
             }
 
-                        case WM_COMMAND: {
+                case WM_COMMAND: {
                 ULONG id = LOWORD(wParam);
                 UINT code = HIWORD(wParam);
                 HWND hCtrl = (HWND)lParam;
@@ -814,7 +833,7 @@ static void create_os2_dialog_controls(HWND hwndDlg, const uint8_t *base, uint32
                  rcWin.bottom - rcWin.top,
                  SWP_NOMOVE | SWP_NOZORDER);
 
-    /* 3. Cria recursivamente a árvore de controlos a partir do índice 1 */
+    /* 3. create the resource tree from index 1 */
     create_os2_dialog_items_recursive(
         hwndDlg, client_h,
         base, rsrc_size,
@@ -823,6 +842,73 @@ static void create_os2_dialog_controls(HWND hwndDlg, const uint8_t *base, uint32
         scale_x, scale_y
     );
 }
+
+/* Internal help to handle OS/2 RT_STRING (5) and RT_MESSAGE (6) */
+static LONG pmwin_read_os2_string_table(uint16_t rsrc_type, ULONG id, LONG cchMax, PSZ pszBuffer) {
+    if (!pszBuffer || cchMax <= 0) return 0;
+    pszBuffer[0] = '\0';
+
+    HMODULE hCore = GetModuleHandleA(NULL);
+    PFN_wineos2_find_lx_resource pfnFindRsrc = hCore
+        ? (PFN_wineos2_find_lx_resource)GetProcAddress(hCore, "wineos2_find_lx_resource")
+        : NULL;
+    if (!pfnFindRsrc) return 0;
+
+    uint32_t active_cp = 850;
+    typedef uint32_t (CDECL *PFN_get_cp)(void);
+    PFN_get_cp pfnGetCp = (PFN_get_cp)GetProcAddress(hCore, "wineos2_get_primary_codepage");
+    if (pfnGetCp) active_cp = pfnGetCp();
+
+    uint16_t block_id = (uint16_t)((id / 16) + 1);
+    uint16_t index_in_block = (uint16_t)(id % 16);
+    uint32_t rsrc_size = 0;
+    const uint8_t *p = (const uint8_t *)pfnFindRsrc(rsrc_type, block_id, &rsrc_size);
+    if (!p || rsrc_size == 0) return 0;
+
+    /* check header (codepage) at the beginning of RT_STRING / RT_MESSAGE */
+    uint32_t off = 0;
+    if (rsrc_size >= 2) {
+        uint16_t hdr_cp = *(const uint16_t *)p;
+        if (hdr_cp == 0 || hdr_cp == (uint16_t)active_cp ||
+            hdr_cp == 437 || hdr_cp == 850 || hdr_cp == 852 ||
+            hdr_cp == 860 || hdr_cp == 863 || hdr_cp == 865 ||
+            hdr_cp == 1004 || hdr_cp == 1252) {
+            if (hdr_cp != 0) active_cp = hdr_cp;
+            off = 2;
+        }
+    }
+
+    for (uint16_t i = 0; i <= index_in_block && off < rsrc_size; i++) {
+        uint8_t slen = p[off++];
+        if (i == index_in_block) {
+            uint32_t avail = (off + slen <= rsrc_size) ? slen : (rsrc_size - off);
+            while (avail > 0 && p[off + avail - 1] == '\0') {
+                avail--;
+            }
+            if (avail == 0) return 0;
+
+            /* Codepage OS/2 conversion (ex: CP850) to ANSI Win32 */
+            wchar_t wbuf[1024];
+            int wlen = MultiByteToWideChar((UINT)active_cp, 0, (LPCCH)(p + off), (int)avail, wbuf, 1023);
+            if (wlen > 0) {
+                int alen = WideCharToMultiByte(CP_ACP, 0, wbuf, wlen, pszBuffer, (int)(cchMax - 1), NULL, NULL);
+                if (alen > 0) {
+                    pszBuffer[alen] = '\0';
+                    return (LONG)alen;
+                }
+            }
+
+            /* Direct Fallback if to set on host */
+            uint32_t to_copy = (avail < (uint32_t)(cchMax - 1)) ? avail : (uint32_t)(cchMax - 1);
+            memcpy(pszBuffer, p + off, to_copy);
+            pszBuffer[to_copy] = '\0';
+            return (LONG)to_copy;
+        }
+        off += slen;
+    }
+    return 0;
+}
+
 
 static ULONG os2_WinLoadDlgInternal(ULONG hwndParent, ULONG hwndOwner,
                                     PVOID pfnDlgProc32, uint16_t wp16_sel, uint16_t wp16_off,
@@ -956,38 +1042,14 @@ BOOL32 CDECL os2_WinCalcFrameRect(ULONG hwndFrame, POS2_RECTL prcl, BOOL32 fClie
 
 /* Win32LoadString (#781) */
 LONG CDECL os2_WinLoadString(ULONG hab, ULONG hmod, ULONG idString, LONG cchMax, PSZ pszBuffer) {
-    if (!pszBuffer || cchMax <= 0) return 0;
-    pszBuffer[0] = '\0';
-
-    HMODULE hCore = GetModuleHandleA(NULL);
-    PFN_wineos2_find_lx_resource pfnFindRsrc = hCore
-    ? (PFN_wineos2_find_lx_resource)GetProcAddress(hCore, "wineos2_find_lx_resource")
-    : NULL;
-    if (!pfnFindRsrc) return 0;
-
-    uint16_t block_id = (uint16_t)((idString / 16) + 1);
-    uint16_t index_in_block = (uint16_t)(idString % 16);
-    uint32_t rsrc_size = 0;
-    const uint8_t *p = (const uint8_t *)pfnFindRsrc(OS2_RT_STRING, block_id, &rsrc_size);
-    if (!p || rsrc_size == 0) return 0;
-
-    uint32_t off = 0;
-    for (uint16_t i = 0; i <= index_in_block && off < rsrc_size; i++) {
-        uint8_t slen = p[off++];
-        if (i == index_in_block) {
-            uint32_t avail = (off + slen <= rsrc_size) ? slen : (rsrc_size - off);
-            uint32_t to_copy = (avail < (uint32_t)(cchMax - 1)) ? avail : (uint32_t)(cchMax - 1);
-            memcpy(pszBuffer, p + off, to_copy);
-            pszBuffer[to_copy] = '\0';
-            while (to_copy > 0 && pszBuffer[to_copy - 1] == '\0') {
-                to_copy--;
-            }
-            return (LONG)to_copy;
-        }
-        off += slen;
-    }
-    return 0;
+    (void)hab;
+    (void)hmod;
+    LONG len = pmwin_read_os2_string_table(OS2_RT_STRING, idString, cchMax, pszBuffer);
+    printf("[PMWIN] WinLoadString id=%lu -> len=%ld '%s'\n", idString, len, pszBuffer ? pszBuffer : "");
+    fflush(stdout);
+    return len;
 }
+
 
 /* Win32DismissDlg (#729) */
 BOOL32 CDECL os2_WinDismissDlg(ULONG hwndDlg, ULONG usResult) {
@@ -1222,37 +1284,7 @@ ULONG CDECL os2_WinProcessDlg(ULONG hwndDlg) {
 LONG CDECL os2_WinLoadMessage(ULONG hab, ULONG hmod, ULONG idMessage, LONG cchMax, PSZ pszBuffer) {
     (void)hab;
     (void)hmod;
-    if (!pszBuffer || cchMax <= 0) return 0;
-    pszBuffer[0] = '\0';
-
-    HMODULE hCore = GetModuleHandleA(NULL);
-    PFN_wineos2_find_lx_resource pfnFindRsrc = hCore
-        ? (PFN_wineos2_find_lx_resource)GetProcAddress(hCore, "wineos2_find_lx_resource")
-        : NULL;
-    if (!pfnFindRsrc) return 0;
-
-    uint16_t block_id = (uint16_t)((idMessage / 16) + 1);
-    uint16_t index_in_block = (uint16_t)(idMessage % 16);
-    uint32_t rsrc_size = 0;
-    const uint8_t *p = (const uint8_t *)pfnFindRsrc(OS2_RT_MESSAGE, block_id, &rsrc_size);
-    if (!p || rsrc_size == 0) return 0;
-
-    uint32_t off = 0;
-    for (uint16_t i = 0; i <= index_in_block && off < rsrc_size; i++) {
-        uint8_t slen = p[off++];
-        if (i == index_in_block) {
-            uint32_t avail = (off + slen <= rsrc_size) ? slen : (rsrc_size - off);
-            uint32_t to_copy = (avail < (uint32_t)(cchMax - 1)) ? avail : (uint32_t)(cchMax - 1);
-            memcpy(pszBuffer, p + off, to_copy);
-            pszBuffer[to_copy] = '\0';
-            while (to_copy > 0 && pszBuffer[to_copy - 1] == '\0') {
-                to_copy--;
-            }
-            return (LONG)to_copy;
-        }
-        off += slen;
-    }
-    return 0;
+    return pmwin_read_os2_string_table(OS2_RT_MESSAGE, idMessage, cchMax, pszBuffer);
 }
 
 /* Win32QueryDlgItemText (#815) */

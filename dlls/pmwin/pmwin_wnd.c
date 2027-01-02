@@ -47,6 +47,22 @@ typedef struct _OS2_SWP16 {
     ULONG    hwndInsertBehind;
     ULONG    hwnd;
 } OS2_SWP16, *POS2_SWP16;
+
+typedef struct _OS2_CREATESTRUCT {
+    PVOID pPresParams;
+    PVOID pCtlData;
+    ULONG id;
+    ULONG hwndInsertBehind;
+    ULONG hwndOwner;
+    LONG  cy;
+    LONG  cx;
+    LONG  y;
+    LONG  x;
+    ULONG flStyle;
+    PSZ   pszText;
+    PSZ   pszClass;
+    ULONG hwndParent;
+} OS2_CREATESTRUCT;
 #pragma pack(pop)
 
 /* QWL_USER = 0, QWS_ID = -1 em OS/2 PM */
@@ -127,6 +143,15 @@ static COLORREF map_os2_color_to_win32(LONG lColor) {
     }
 }
 
+ULONG pmwin_dispatch_to_first_class32(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
+    if (g_pm_class_count > 0 && g_pm_classes[0].pfnWndProc32) {
+        return (ULONG)os2_386_call_guest((void *)(uintptr_t)g_pm_classes[0].pfnWndProc32, 4,
+                                          (uint32_t)hwnd, msg, mp1, mp2);
+    }
+    return 0;
+}
+
+
 typedef ULONG (CDECL *PFN_OS2_WP)(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2);
 extern void ensure_pm_frame_class(void);
 extern HMENU pmwin_build_hmenu_from_resource(ULONG hmod, ULONG idMenu);
@@ -145,6 +170,9 @@ BOOL32 CDECL os2_WinRegisterClass(ULONG hab, const char *pszClassName, PVOID pfn
     cls->pfnWndProc32 = (ULONG)(uintptr_t)pfnWndProc;
     cls->flStyle      = flStyle;
     cls->cbWindowData = cbWindowData;
+    printf("[PMWIN] WinRegisterClass #%d '%s' proc32=%p style=0x%08X cbWnd=%lu\n",
+           g_pm_class_count, cls->szClassName, pfnWndProc, flStyle, cbWindowData);
+    fflush(stdout);
     return TRUE;
 }
 
@@ -227,10 +255,7 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
                                    PULONG phwndClient) {
     HWND parent = map_os2_parent(hwndParent);
     HWND hwnd;
-    HWND hwndClient;
-
-    (void)flStyle;
-    (void)styleClient;
+    HWND hwndClient = NULL;
 
     ensure_pm_frame_class();
 
@@ -244,7 +269,7 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
         "WineOS2PMFrame",
         (pszTitle && pszTitle[0]) ? pszTitle : "Wine OS/2 Presentation Manager",
         win_frame_style,
-        CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
+        CW_USEDEFAULT, CW_USEDEFAULT, 640, 480,
         parent,
         NULL,
         GetModuleHandleA(NULL),
@@ -252,23 +277,6 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
     );
 
     if (!hwnd) return 0;
-
-    /* Create child window (FID_CLIENT = 0x8008) to isolate frame */
-    hwndClient = CreateWindowExA(
-        0,
-        "WineOS2PMFrame",
-        "",
-        WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-        0, 0, 320, 240,
-        hwnd,
-        (HMENU)0x8008U,
-        GetModuleHandleA(NULL),
-        NULL
-    );
-    if (!hwndClient) {
-        hwndClient = hwnd;
-    }
-    g_active_pm_client_hwnd = hwndClient;
 
     /* Associate resource menu if FCF_MENU (0x0004) is active */
     if (idResources != 0) {
@@ -283,22 +291,54 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
         }
     }
 
-    if (phwndClient) {
-        *phwndClient = (ULONG)(uintptr_t)hwndClient;
+    /* No OS/2 PM, só cria janela cliente se pszClientClass for explicitamente fornecida */
+    if (pszClientClass && pszClientClass[0]) {
+        hwndClient = CreateWindowExA(
+            0,
+            "WineOS2PMFrame",
+            "",
+            WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+            0, 0, 640, 480,
+            hwnd,
+            (HMENU)0x8008U,
+            GetModuleHandleA(NULL),
+            NULL
+        );
+
+        if (hwndClient) {
+            g_active_pm_client_hwnd = hwndClient;
+            OS2_PM_CLASS *cls = find_pm_class(pszClientClass);
+
+            OS2_CREATESTRUCT *pcs = (OS2_CREATESTRUCT *)HeapAlloc(
+                GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(OS2_CREATESTRUCT)
+            );
+            if (pcs) {
+                pcs->id         = 0x8008U; /* FID_CLIENT */
+                pcs->cx         = 640;
+                pcs->cy         = 480;
+                pcs->flStyle    = styleClient;
+                pcs->pszText    = (PSZ)(pszTitle ? pszTitle : "");
+                pcs->pszClass   = (PSZ)(cls ? cls->szClassName : pszClientClass);
+                pcs->hwndParent = (ULONG)(uintptr_t)hwnd;
+            }
+
+            if (cls && (cls->wp16_sel || cls->wp16_off)) {
+                SetPropA(hwndClient, "WineOS2Wp16Sel", (HANDLE)(uintptr_t)cls->wp16_sel);
+                SetPropA(hwndClient, "WineOS2Wp16Off", (HANDLE)(uintptr_t)cls->wp16_off);
+                pmwin_call_wndproc16(cls->wp16_sel, cls->wp16_off,
+                                     (ULONG)(uintptr_t)hwndClient, OS2_WM_CREATE, 0, (ULONG)(uintptr_t)pcs);
+                InvalidateRect(hwndClient, NULL, TRUE);
+            } else if (cls && cls->pfnWndProc32) {
+                SetPropA(hwndClient, "WineOS2SubProc", (HANDLE)(uintptr_t)cls->pfnWndProc32);
+                os2_386_call_guest((void *)(uintptr_t)cls->pfnWndProc32, 4,
+                                   (uint32_t)(uintptr_t)hwndClient, OS2_WM_CREATE, 0, (uint32_t)(uintptr_t)pcs);
+                InvalidateRect(hwndClient, NULL, TRUE);
+            }
+        }
     }
 
-    /* Vincula a WindowProc registada à janela cliente e dispara OS2_WM_CREATE */
-    OS2_PM_CLASS *cls = find_pm_class(pszClientClass);
-    if (cls && (cls->wp16_sel || cls->wp16_off)) {
-        SetPropA(hwndClient, "WineOS2Wp16Sel", (HANDLE)(uintptr_t)cls->wp16_sel);
-        SetPropA(hwndClient, "WineOS2Wp16Off", (HANDLE)(uintptr_t)cls->wp16_off);
-        pmwin_call_wndproc16(cls->wp16_sel, cls->wp16_off, (ULONG)(uintptr_t)hwndClient, OS2_WM_CREATE, 0, 0);
-        InvalidateRect(hwndClient, NULL, TRUE);
-    } else if (cls && cls->pfnWndProc32) {
-        SetPropA(hwndClient, "WineOS2SubProc", (HANDLE)(uintptr_t)cls->pfnWndProc32);
-        os2_386_call_guest((void *)(uintptr_t)cls->pfnWndProc32, 4,
-                           (uint32_t)(uintptr_t)hwndClient, OS2_WM_CREATE, 0, 0);
-        InvalidateRect(hwndClient, NULL, TRUE);
+    if (phwndClient) {
+        *phwndClient = (ULONG)(uintptr_t)hwndClient;
     }
 
     printf("[PMWIN] WinCreateStdWindow parent=0x%08X cls='%s' id=%u -> frame=0x%08X client=0x%08X (err=%lu)\n",
@@ -309,6 +349,8 @@ ULONG CDECL os2_WinCreateStdWindow(ULONG hwndParent, ULONG flStyle, PULONG pflCr
     return (ULONG)(uintptr_t)hwnd;
 }
 
+
+
 /* Win32DestroyWindow (#728) */
 BOOL32 CDECL os2_WinDestroyWindow(ULONG hwnd) {
     if (!hwnd) return FALSE;
@@ -318,9 +360,39 @@ BOOL32 CDECL os2_WinDestroyWindow(ULONG hwnd) {
 /* Win32ShowWindow (#883) */
 BOOL32 CDECL os2_WinShowWindow(ULONG hwnd, BOOL32 fNewVisibility) {
     if (!hwnd) return FALSE;
-    ShowWindow((HWND)(uintptr_t)hwnd, fNewVisibility ? SW_SHOW : SW_HIDE);
+    HWND target = (HWND)(uintptr_t)hwnd;
+    ShowWindow(target, fNewVisibility ? SW_SHOW : SW_HIDE);
+
+    /* Se houver janela cliente com WM_CREATE pendente, dispara agora que o frame já existe */
+    HWND hClient = GetDlgItem(target, 0x8008U);
+    if (hClient && RemovePropA(hClient, "WineOS2PendingCreate")) {
+        RECT rcC = {0};
+        GetClientRect(hClient, &rcC);
+
+        OS2_CREATESTRUCT cs;
+        memset(&cs, 0, sizeof(cs));
+        cs.id         = 0x8008U;
+        cs.cx         = rcC.right - rcC.left;
+        cs.cy         = rcC.bottom - rcC.top;
+        cs.pszClass   = (PSZ)"WC_CLIENT";
+        cs.hwndParent = hwnd;
+
+        uint16_t sel = (uint16_t)(uintptr_t)GetPropA(hClient, "WineOS2Wp16Sel");
+        uint16_t off = (uint16_t)(uintptr_t)GetPropA(hClient, "WineOS2Wp16Off");
+        PFN_OS2_WP pfn32 = (PFN_OS2_WP)GetPropA(hClient, "WineOS2SubProc");
+
+        if (sel || off) {
+            pmwin_call_wndproc16(sel, off, (ULONG)(uintptr_t)hClient, OS2_WM_CREATE, 0, (ULONG)(uintptr_t)&cs);
+        } else if (pfn32) {
+            os2_386_call_guest((void *)pfn32, 4,
+                               (uint32_t)(uintptr_t)hClient, OS2_WM_CREATE, 0, (uint32_t)(uintptr_t)&cs);
+        }
+        InvalidateRect(hClient, NULL, TRUE);
+        UpdateWindow(hClient);
+    }
     return TRUE;
 }
+
 
 /* Win32SetWindowPos (#875) */
 BOOL32 CDECL os2_WinSetWindowPos(ULONG hwnd, ULONG hwndInsertBehind, LONG x, LONG y,
@@ -530,10 +602,6 @@ ULONG CDECL os2_WinCreateWindow(ULONG hwndParent, const char *pszClass, const ch
                                 ULONG flStyle, LONG x, LONG y, LONG cx, LONG cy,
                                 ULONG hwndOwner, ULONG hwndInsertBehind, ULONG id,
                                 PVOID pCtlData, PVOID pPresParams) {
-    (void)hwndOwner;
-    (void)pCtlData;
-    (void)pPresParams;
-
     ensure_pm_frame_class();
 
     HWND parent = map_os2_parent(hwndParent);
@@ -547,8 +615,8 @@ ULONG CDECL os2_WinCreateWindow(ULONG hwndParent, const char *pszClass, const ch
 
     int win_x  = (cx <= 0 && cy <= 0 && parent == NULL) ? CW_USEDEFAULT : (int)x;
     int win_y  = (cx <= 0 && cy <= 0 && parent == NULL) ? CW_USEDEFAULT : (int)y;
-    int win_cx = (cx > 0) ? (int)cx : ((parent == NULL) ? 320 : 0);
-    int win_cy = (cy > 0) ? (int)cy : ((parent == NULL) ? 240 : 0);
+    int win_cx = (cx > 0) ? (int)cx : ((parent == NULL) ? 640 : 0);
+    int win_cy = (cy > 0) ? (int)cy : ((parent == NULL) ? 480 : 0);
 
     /* Convert Y coordinate of OS/2 (bottom->top) to Win32 (top->bottom) */
     if (win_y != CW_USEDEFAULT) {
@@ -575,19 +643,42 @@ ULONG CDECL os2_WinCreateWindow(ULONG hwndParent, const char *pszClass, const ch
 
     if (!hwnd) return 0;
 
+    if (id == 0x8008U) { /* FID_CLIENT */
+        g_active_pm_client_hwnd = hwnd;
+    }
+
     if (hwndInsertBehind > 2) {
         SetWindowPos(hwnd, (HWND)(uintptr_t)hwndInsertBehind, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     }
+
+    OS2_CREATESTRUCT cs;
+    memset(&cs, 0, sizeof(cs));
+    cs.pPresParams      = pPresParams;
+    cs.pCtlData         = pCtlData;
+    cs.id               = id;
+    cs.hwndInsertBehind = hwndInsertBehind;
+    cs.hwndOwner        = hwndOwner;
+    cs.cy               = win_cy;
+    cs.cx               = win_cx;
+    cs.y                = (LONG)y;
+    cs.x                = (LONG)x;
+    cs.flStyle          = flStyle;
+    cs.pszText          = (PSZ)(pszName ? pszName : "");
+    cs.pszClass         = (PSZ)(pm_cls ? pm_cls->szClassName : "");
+    cs.hwndParent       = hwndParent;
 
     if (pm_cls) {
         if (pm_cls->wp16_sel || pm_cls->wp16_off) {
             SetPropA(hwnd, "WineOS2Wp16Sel", (HANDLE)(uintptr_t)pm_cls->wp16_sel);
             SetPropA(hwnd, "WineOS2Wp16Off", (HANDLE)(uintptr_t)pm_cls->wp16_off);
-            pmwin_call_wndproc16(pm_cls->wp16_sel, pm_cls->wp16_off, (ULONG)(uintptr_t)hwnd, OS2_WM_CREATE, 0, 0);
+            pmwin_call_wndproc16(pm_cls->wp16_sel, pm_cls->wp16_off,
+                                 (ULONG)(uintptr_t)hwnd, OS2_WM_CREATE,
+                                 (ULONG)(uintptr_t)pCtlData, (ULONG)(uintptr_t)&cs);
         } else if (pm_cls->pfnWndProc32) {
             SetPropA(hwnd, "WineOS2SubProc", (HANDLE)(uintptr_t)pm_cls->pfnWndProc32);
             os2_386_call_guest((void*)(uintptr_t)pm_cls->pfnWndProc32, 4,
-                               (uint32_t)(uintptr_t)hwnd, OS2_WM_CREATE, 0, 0);
+                               (uint32_t)(uintptr_t)hwnd, OS2_WM_CREATE,
+                               (uint32_t)(uintptr_t)pCtlData, (uint32_t)(uintptr_t)&cs);
         }
     }
 
