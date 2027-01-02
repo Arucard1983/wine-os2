@@ -333,7 +333,7 @@ static void apply_registry_environment_variables(void) {
     GetEnvironmentVariableA("PATH", wine_path, sizeof(wine_path));
 
     /* Change KEY_READ to (KEY_READ | KEY_WOW64_64KEY) */
-    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Wine\\WineOS2\\Environment", 0, KEY_READ | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Wine\\WineOS2\\Environment", 0, KEY_READ | KEY_WOW64_64KEY, &hKey) == ERROR_SUCCESS)
        {
         DWORD index = 0;
         char val_name[256];
@@ -616,4 +616,12 @@ void wineos2_stop_protshell_decoy(void) {
         CloseHandle(g_protshell_job);
         g_protshell_job = NULL;
     }
+}
+
+__declspec(dllexport) uint32_t CDECL wineos2_get_primary_codepage(void) {
+    return g_os2_config_sys.codepage_primary ? g_os2_config_sys.codepage_primary : 850;
+}
+
+__declspec(dllexport) uint32_t CDECL wineos2_get_secondary_codepage(void) {
+    return g_os2_config_sys.codepage_secondary ? g_os2_config_sys.codepage_secondary : 437;
 }
