@@ -1,7 +1,7 @@
 MODULE    = pmwp.dll
 IMPORTLIB = pmwp
 
-IMPORTS   = gdi32 user32 ntdll
+IMPORTS   = shell32 advapi32 user32 kernel32 gdi32 ntdll
 
 ENABLE_ARCHS = i386
 
