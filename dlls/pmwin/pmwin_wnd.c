@@ -576,11 +576,26 @@ BOOL32 CDECL os2_WinSetWindowUShort(ULONG hwnd, LONG index, USHORT us) {
     return TRUE;
 }
 
-/* Win32DefWindowProc (#911) */
 ULONG CDECL os2_WinDefWindowProc(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
+    HWND target = (HWND)(uintptr_t)hwnd;
     switch (msg) {
-        case 0x0020: /* OS2_WM_COMMAND (colide com Win32 WM_SETCURSOR!) */
-        case 0x0021: /* OS2_WM_SYSCOMMAND */
+        case 0x0020: /* OS2_WM_COMMAND */
+        case 0x0021: /* OS2_WM_SYSCOMMAND */ {
+         if (target && IsWindow(target)) {
+         HWND hClient = GetDlgItem(target, 0x8008U);
+          if (!hClient && g_active_pm_client_hwnd && IsWindow(g_active_pm_client_hwnd)) {
+            hClient = g_active_pm_client_hwnd;
+          }
+          if (hClient && hClient != target) {
+            return (ULONG)SendMessageA(hClient,
+                (msg == 0x0020) ? WM_COMMAND : WM_SYSCOMMAND,
+                MAKEWPARAM((uint16_t)(mp1 & 0xFFFFU), 0),
+                (mp2 == 0x0001U) ? (LPARAM)target : 0);
+         }
+        }
+         return 0;
+        }
+
         case 0x0023: /* OS2_WM_PAINT */
         case 0x003B: /* OS2_WM_INITDLG */
         case 0x007A: /* OS2_WM_CHAR */
@@ -588,14 +603,15 @@ ULONG CDECL os2_WinDefWindowProc(ULONG hwnd, ULONG msg, ULONG mp1, ULONG mp2) {
         case 0x007F: /* OS2_WM_VRNDISABLED */
             return 0;
         case 0x0029: /* OS2_WM_CLOSE */
-            PostMessageA((HWND)(uintptr_t)hwnd, WM_CLOSE, 0, 0);
+            PostMessageA(target, WM_CLOSE, 0, 0);
             return 0;
         default:
             break;
     }
-    return (ULONG)DefWindowProcA((HWND)(uintptr_t)hwnd, (UINT)msg,
+    return (ULONG)DefWindowProcA(target, (UINT)msg,
                                  (WPARAM)mp1, (LPARAM)mp2);
 }
+
 
 /* Win32CreateWindow (#909) */
 ULONG CDECL os2_WinCreateWindow(ULONG hwndParent, const char *pszClass, const char *pszName,
@@ -668,6 +684,7 @@ ULONG CDECL os2_WinCreateWindow(ULONG hwndParent, const char *pszClass, const ch
     cs.hwndParent       = hwndParent;
 
     if (pm_cls) {
+        g_active_pm_client_hwnd = hwnd;
         if (pm_cls->wp16_sel || pm_cls->wp16_off) {
             SetPropA(hwnd, "WineOS2Wp16Sel", (HANDLE)(uintptr_t)pm_cls->wp16_sel);
             SetPropA(hwnd, "WineOS2Wp16Off", (HANDLE)(uintptr_t)pm_cls->wp16_off);

@@ -628,7 +628,8 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
                     }
                 }
 
-                ULONG cmd_src = (lParam == 0) ? 0x00000002U : 0x00000001U;
+                /* MPFROM2SHORT(usCmdSrc, fPointer): CMDSRC_MENU = 2, CMDSRC_PUSHBUTTON = 1 */
+                ULONG cmd_src = (lParam == 0) ? 0x00010002U : 0x00010001U;
                 return (LRESULT)dispatch_to_os2_proc(hwnd, OS2_WM_COMMAND, id, cmd_src);
             }
 
@@ -643,10 +644,22 @@ static LRESULT CALLBACK pm_bridge_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 RemovePropA(hwnd, "WineOS2DlgProc");
                 RemovePropA(hwnd, "WineOS2PrevProc");
                 return 0;
+            
+            case WM_INITMENU: {
+                HMENU hMenu = (HMENU)wParam;
+                ULONG mp1_menu = 0x8005U; /* FID_MENU */
+                return (LRESULT)dispatch_to_os2_proc(hwnd, 0x0033U, mp1_menu, (ULONG)(uintptr_t)hMenu);
+            }
+
 
             case 0x007E: /* WM_VRNENABLED */
             case 0x007F: /* WM_VRNDISABLED */
                 return (LRESULT)dispatch_to_os2_proc(hwnd, (ULONG)msg, (ULONG)wParam, (ULONG)lParam);
+        }
+
+        /* Reencaminha mensagens privadas da aplicação (WM_USER .. 0xBFFF, ex: 0x1002) */
+        if (msg >= 0x0400U && msg < 0xC000U) {
+            return (LRESULT)dispatch_to_os2_proc(hwnd, (ULONG)msg, (ULONG)wParam, (ULONG)lParam);
         }
     }
     return DefWindowProcA(hwnd, msg, wParam, lParam);
@@ -923,12 +936,22 @@ static ULONG os2_WinLoadDlgInternal(ULONG hwndParent, ULONG hwndOwner,
 
     ensure_pm_frame_class();
 
+    BOOL is_child_dlg = (parent != NULL && GetMenu(parent) != NULL);
+    DWORD dlg_style = is_child_dlg
+    ? (WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_VISIBLE)
+    : (WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE);
+    DWORD dlg_ex_style = is_child_dlg ? 0 : WS_EX_DLGMODALFRAME;
+
     hwndDlg = CreateWindowExA(
-        WS_EX_DLGMODALFRAME, "WineOS2PMFrame", "OS/2 Dialog",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, 320, 240,
-        owner ? owner : parent, NULL, GetModuleHandleA(NULL), NULL
-    );
+    dlg_ex_style, "WineOS2PMFrame", is_child_dlg ? "" : "OS/2 Dialog",
+    dlg_style,
+    is_child_dlg ? 0 : CW_USEDEFAULT,
+    is_child_dlg ? 0 : CW_USEDEFAULT,
+    320, 240,
+    is_child_dlg ? parent : (owner ? owner : parent),
+    is_child_dlg ? (HMENU)0x8008U : NULL, /* Regista logo como FID_CLIENT! */
+    GetModuleHandleA(NULL), NULL
+   );
 
     if (!hwndDlg) return 0;
 
