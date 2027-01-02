@@ -76,15 +76,21 @@ APIRET CDECL os2_DosAllocMem(PVOID *ppBaseAddress, ULONG cbSize, ULONG ulFlags) 
 
     /* If do not have OBJ_ANY (0x400), try first a lower value (0x10000000 = 256 MB)
      * with ZeroBits = 0 (Never use ZeroBits != 0 on Wine!) */
+    /* If OBJ_ANY (0x400) is not set, scan 64KB-aligned slots below 512 MB (0x20000000) */
     if (!(ulFlags & OS2_OBJ_ANY)) {
-        allocation_address = (PVOID)(uintptr_t)0x10000000U;
-        region_size = (cbSize + 0xFFFU) & ~0xFFFU;
-        status = NtAllocateVirtualMemory(NtCurrentProcess(),
-                                         &allocation_address,
-                                         0,
-                                         &region_size,
-                                         MEM_COMMIT | MEM_RESERVE,
-                                         protect);
+        for (uintptr_t try_addr = 0x10000000U; try_addr < 0x1FE00000U; try_addr += 0x00010000U) {
+            allocation_address = (PVOID)try_addr;
+            region_size = (cbSize + 0xFFFU) & ~0xFFFU;
+            status = NtAllocateVirtualMemory(NtCurrentProcess(),
+                                             &allocation_address,
+                                             0,
+                                             &region_size,
+                                             MEM_COMMIT | MEM_RESERVE,
+                                             protect);
+            if (status == STATUS_SUCCESS) {
+                break;
+            }
+        }
     }
 
     /* Standard Fallback: leave the kernel to choose pages by itself (ZeroBits = 0) */
